@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="分寸是原生 macOS 分屏工具。按屏幕编辑布局，用键盘或拖放摆好窗口，并保存常用工作模式。">
+  <meta name="theme-color" content="#f3f4ef">
+  <title>分寸 Pane · macOS 分屏工具</title>
+  <link rel="canonical" href="https://yostyang.github.io/pane/">
+  <link rel="icon" type="image/svg+xml" href="pane.svg">
+  <style>
+    :root { color-scheme: light; --paper: #f3f4ef; --ink: #152420; --muted: #53635d; --green: #216559; --line: #d9dfd7; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    h1, h2, h3, p, figure { margin: 0; }
+    h1, h2, h3 { line-height: 1.2; }
+    a { color: var(--green); text-underline-offset: .22em; }
+    a:focus-visible, button:focus-visible { outline: 2px solid #1e7765; outline-offset: 4px; }
+    .wrap { width: min(1312px, calc(100% - 80px)); margin-inline: auto; }
+    .top { border-bottom: 1px solid var(--line); }
+    nav { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+    .brand { display: inline-flex; gap: 10px; align-items: center; text-decoration: none; color: var(--ink); font-weight: 700; }
+    .brand span { color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .14em; }
+    .mark { width: 30px; height: 30px; }
+    .navlink { font-size: 14px; color: var(--ink); text-decoration: none; }
+    .navlink:hover { text-decoration: underline; }
+    .hero { display: grid; grid-template-columns: minmax(290px, .8fr) minmax(0, 1.45fr); gap: clamp(28px, 4vw, 64px); align-items: center; padding-block: clamp(48px, 7vw, 100px); }
+    .eyebrow { display: block; margin-bottom: 16px; color: var(--green); font-size: 13px; font-weight: 700; letter-spacing: .08em; }
+    h1 { font-size: clamp(38px, 4.75vw, 70px); font-weight: 750; letter-spacing: -.055em; }
+    .lede { margin-top: 24px; max-width: 32ch; color: var(--muted); font-size: clamp(16px, 1.35vw, 19px); }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 30px; }
+    .download { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 18px; border-radius: 7px; color: #fff; background: #1a594d; font-weight: 650; text-decoration: none; }
+    .download:hover { background: #12483d; }
+    .download svg { width: 17px; height: 17px; }
+    .details { font-size: 14px; font-weight: 600; }
+    .system { margin-top: 14px; color: var(--muted); font-size: 13px; }
+    .stage { min-width: 0; padding: clamp(12px, 2.8vw, 44px); background: #192f29; border-radius: 14px; }
+    .stage img { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 14px 30px #10221d80; }
+    figcaption { margin-top: 14px; color: #cfddd7; font-size: 13px; }
+    .flow { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: 36px; padding-block: 54px 60px; border-top: 1px solid var(--line); }
+    h2 { font-size: clamp(26px, 3vw, 42px); font-weight: 700; letter-spacing: -.04em; }
+    .rows { list-style: none; margin: 0; padding: 0; }
+    .rows li { display: grid; grid-template-columns: 134px minmax(0, 1fr); align-items: baseline; column-gap: 18px; padding: 17px 0; border-top: 1px solid var(--line); }
+    .rows li:first-child { padding-top: 0; border-top: 0; }
+    .rows h3 { font-size: 16px; }
+    .rows p { color: var(--muted); }
+    kbd { padding: .13em .42em; border: 1px solid #ced8ce; border-radius: 4px; background: #fafbf8; font: inherit; font-size: .86em; white-space: nowrap; }
+    .status { padding: 25px 30px; border: 1px solid var(--line); border-radius: 10px; background: #e9ede5; }
+    .status h2 { font-size: 20px; letter-spacing: 0; }
+    .status p { margin-top: 9px; color: var(--muted); font-size: 14px; }
+    footer { padding-block: 34px 44px; display: flex; gap: 10px 20px; justify-content: space-between; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+    footer a { color: inherit; }
+    @media (max-width: 880px) {
+      .wrap { width: min(720px, calc(100% - 40px)); }
+      .hero, .flow { grid-template-columns: 1fr; }
+      .hero { gap: 36px; }
+      .flow { gap: 22px; padding-block: 40px; }
+    }
+    @media (max-width: 430px) {
+      .wrap { width: calc(100% - 32px); }
+      nav { min-height: 60px; }
+      .stage { border-radius: 10px; }
+      .rows li { grid-template-columns: 1fr; gap: 6px; }
+      .status { padding: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <nav class="wrap" aria-label="主导航">
+      <a class="brand" href="./"><img class="mark" src="pane.svg" alt="" width="30" height="30">分寸 <span>PANE</span></a>
+      <a class="navlink" href="https://github.com/yostyang/pane">GitHub ↗</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section class="hero" aria-labelledby="headline">
+      <div>
+        <span class="eyebrow">macOS 窗口分区工具</span>
+        <h1 id="headline">给每扇窗口<br>留个位置。</h1>
+        <p class="lede">按屏幕画出你的布局，用键盘或拖放摆好窗口。把常用的窗口位置存成工作模式，下次打开就能恢复。</p>
+        <div class="actions">
+          <a class="download" href="https://github.com/yostyang/pane/releases/download/v0.1.0/Pane-0.1.0.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
+            下载 0.1.0 预览版
+          </a>
+          <a class="details" href="https://github.com/yostyang/pane/releases/tag/v0.1.0">版本说明</a>
+        </div>
+        <p class="system">macOS 13 及以上 · Apple 芯片和 Intel</p>
+      </div>
+      <figure class="stage">
+        <img src="screenshots/layout-reference-light.png" width="1080" height="760" alt="分寸分区画布：左侧是占三分之二的主区，右侧是两个上下排列的小区。">
+        <figcaption>左侧留给主窗口，右侧上下摆放参考资料和聊天。</figcaption>
+      </figure>
+    </section>
+    <section class="flow" aria-labelledby="workflow">
+      <h2 id="workflow">从布局到归位</h2>
+      <ol class="rows">
+        <li><h3>编辑分区</h3><p>从并排、宽屏或四格等预设开始。每块显示器可设 2–4 栏，栏内可再分上下。</p></li>
+        <li><h3>放置窗口</h3><p>按 <kbd>⌃⌥ Space</kbd> 唤出面板，再按区号。也可以按住 Shift 拖动窗口到高亮区域。</p></li>
+        <li><h3>保存与恢复</h3><p>保存选中的窗口位置，恢复前先看预览。常用窗口可以指定分区，同区叠放时可从列表切换。</p></li>
+        <li><h3>带上旧布局</h3><p>用过 Mac一键优化？在设置里导入已有布局、工作模式和应用分区。</p></li>
+      </ol>
+    </section>
+    <section class="status" aria-labelledby="status-title">
+      <h2 id="status-title">预览版使用说明</h2>
+      <p>应用尚未经 Apple 公证。移动其他窗口前，需要在 macOS 系统设置中为分寸开启辅助功能。</p>
+      <p>已通过 24 项自动测试。新版的窗口尺寸、全局快捷键、Shift 拖放和工作模式恢复仍待完整实测。<a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md">查看验证记录</a></p>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>分寸 Pane · 源自 <a href="https://github.com/yostyang/mac-optimizer">Mac一键优化</a> 的分屏功能</span>
+    <a href="https://github.com/yostyang/pane/issues">反馈问题</a>
+  </footer>
+</body>
+</html>
