@@ -1,0 +1,148 @@
+import SwiftUI
+import AppKit
+
+struct ScreenCanvas: View {
+    @ObservedObject var model: AppModel
+    @State private var draftColumns: [Int]?
+    @State private var draftRows: [[Int]]?
+    private var columns: [Int] { draftColumns ?? model.columns }
+    private var rows: [[Int]] { draftRows ?? model.rows }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let bounds = CGRect(origin: .zero, size: geometry.size)
+            let gap = CGFloat(model.prefs.gap) * geometry.size.width / max(model.display?.visible.width ?? 1440, 1)
+            let zones = SplitLayout.rects(weights: columns.map(CGFloat.init), rowPercents: rows, in: bounds, gap: gap, flipped: true)
+            let previewNames = SplitNames.names(columns: columns, rows: rows)
+            let cols = SplitLayout.rects(weights: columns.map(CGFloat.init), in: bounds, gap: gap)
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 13).fill(Palette.canvas)
+                ForEach(zones.indices, id: \.self) { i in
+                    Button { model.selectedZone = i } label: {
+                        VStack(spacing: 9) {
+                            Text(String(format: "%02d", i + 1)).font(.system(size: 24, weight: .light, design: .monospaced))
+                            Text(previewNames[safe: i] ?? "分区").font(.system(size: 12, weight: .medium)).lineLimit(2)
+                        }.foregroundStyle(model.selectedZone == i ? Palette.accent : .secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(model.selectedZone == i ? Palette.accent.opacity(0.11) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(model.selectedZone == i ? Palette.accent.opacity(0.65) : Palette.border, lineWidth: model.selectedZone == i ? 1.5 : 1))
+                    }.buttonStyle(.plain)
+                        .frame(width: max(0, zones[i].width), height: max(0, zones[i].height)).position(x: zones[i].midX, y: zones[i].midY)
+                        .accessibilityLabel("选择\(model.names[safe: i] ?? "分区")")
+                        .accessibilityIdentifier("zone.\(i)")
+                }
+                ForEach(0..<max(0, cols.count - 1), id: \.self) { i in
+                    DividerHandle(vertical: true, label: "调整第 \(i + 1) 条竖分隔线") { direction in
+                        let step = NSEvent.modifierFlags.contains(.shift) ? 1 : 5
+                        if direction == .left || direction == .right {
+                            model.updateColumns(SplitCustom.moveDivider(model.columns, i, by: direction == .left ? -step : step, snap: step == 5))
+                        }
+                    }.frame(width: 18, height: geometry.size.height * 0.55)
+                        .position(x: cols[i].maxX + gap / 2, y: geometry.size.height / 2)
+                        .gesture(DragGesture(minimumDistance: 2).onChanged { value in
+                            let available = max(1, geometry.size.width - gap * CGFloat(cols.count + 1))
+                            let step = NSEvent.modifierFlags.contains(.option) ? 1.0 : 5.0
+                            let delta = Int((value.translation.width / available * 100 / step).rounded() * step)
+                            draftColumns = SplitCustom.moveDivider(model.columns, i, by: delta, snap: false)
+                        }.onEnded { _ in
+                            if let draftColumns { model.updateColumns(draftColumns) }; draftColumns = nil
+                        })
+                }
+                ForEach(cols.indices, id: \.self) { i in
+                    if rows.indices.contains(i), rows[i].count == 2 {
+                        let topHeight = (cols[i].height - gap) * CGFloat(rows[i][0]) / 100
+                        DividerHandle(vertical: false, label: "调整第 \(i + 1) 栏上下比例") { direction in
+                            let step = NSEvent.modifierFlags.contains(.shift) ? 1 : 5
+                            if direction == .up || direction == .down {
+                                model.updateRows(SplitRows.move(model.rows[i], by: direction == .up ? -step : step, snap: step == 5), column: i)
+                            }
+                        }.frame(width: max(36, cols[i].width * 0.5), height: 18)
+                            .position(x: cols[i].midX, y: gap + topHeight + gap / 2)
+                            .gesture(DragGesture(minimumDistance: 2).onChanged { value in
+                                let step = NSEvent.modifierFlags.contains(.option) ? 1.0 : 5.0
+                                let delta = Int((value.translation.height / max(1, cols[i].height - gap) * 100 / step).rounded() * step)
+                                var values = model.rows
+                                values[i] = SplitRows.move(values[i], by: delta, snap: false); draftRows = values
+                            }.onEnded { _ in
+                                if let draftRows { model.updateRows(draftRows[i], column: i) }; draftRows = nil
+                            })
+                    }
+                }
+            }
+        }.padding(10).background(Palette.canvas, in: RoundedRectangle(cornerRadius: 17))
+            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(Palette.border))
+            .onChange(of: model.displayID) { _ in draftColumns = nil; draftRows = nil }
+    }
+}
+
+struct DividerHandle: View {
+    let vertical: Bool
+    let label: String
+    let move: (MoveCommandDirection) -> Void
+    @FocusState private var focused: Bool
+    @State private var hovered = false
+    var body: some View {
+        ZStack {
+            Rectangle().fill(Color.primary.opacity(0.001))
+            Capsule().fill(focused || hovered ? Palette.accent : Color(nsColor: .tertiaryLabelColor))
+                .frame(width: vertical ? 4 : 28, height: vertical ? 28 : 4)
+                .padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .contentShape(Rectangle()).focusable().focused($focused).onMoveCommand(perform: move)
+        .onTapGesture { focused = true }
+        .onHover { hovered = $0 }
+        .accessibilityElement().accessibilityLabel(label)
+        .accessibilityHint(vertical ? "左右方向键调整，每次百分之五" : "上下方向键调整，每次百分之五")
+    }
+}
+
+struct ColumnInspector: View {
+    @ObservedObject var model: AppModel
+    let column: Int
+    @State private var input = ""
+    @State private var topInput = ""
+    @State private var error = ""
+    @FocusState private var editing: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(SplitNames.columnWord(column, of: model.columns.count)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                TextField("宽度", text: Binding(get: { editing ? input : String(model.columns[safe: column] ?? 0) }, set: { input = $0 }))
+                    .font(.system(size: 19, weight: .medium, design: .monospaced)).textFieldStyle(.plain).focused($editing)
+                    .frame(width: 44).onSubmit(commit).accessibilityLabel("第 \(column + 1) 栏宽度百分比")
+                    .onChange(of: editing) { focused in
+                        if focused { input = String(model.columns[safe: column] ?? 0) }
+                        else if !input.isEmpty { commit() }
+                    }
+                Text("%").font(.system(size: 12)).foregroundStyle(.secondary)
+            }.padding(8).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+            Toggle("上下拆分", isOn: Binding(get: { model.rows[safe: column]?.count == 2 }, set: { model.updateRows($0 ? [50, 50] : nil, column: column) }))
+                .font(.system(size: 12)).toggleStyle(.checkbox)
+            if model.rows[safe: column]?.count == 2 {
+                HStack(spacing: 4) {
+                    Text("上方").font(.system(size: 12)).foregroundStyle(.secondary)
+                    TextField("50", text: $topInput).frame(width: 35).textFieldStyle(.roundedBorder).onSubmit(commitTop)
+                        .accessibilityLabel("第 \(column + 1) 栏上方高度百分比")
+                    Text("%").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .onAppear { topInput = String(model.rows[column][0]) }
+                .onChange(of: model.rows) { rows in if let top = rows[safe: column]?.first { topInput = String(top) } }
+            }
+            if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func commit() {
+        guard let value = Int(input.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")) else { error = "请输入整数"; return }
+        switch SplitCustom.set(model.columns, column: column, to: value) {
+        case .ok(let values): error = ""; model.updateColumns(values)
+        case .rejected(let message): error = message
+        }
+    }
+    private func commitTop() {
+        switch SplitRows.parse(topInput) {
+        case .ok(let values): error = ""; model.updateRows(values, column: column)
+        case .rejected(let message): error = message
+        }
+    }
+}
