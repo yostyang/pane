@@ -2,7 +2,7 @@
 
 原生 macOS 分屏工具。选一个区域，放入当前窗口；拖动分隔线，调整桌面布局。
 
-[产品页面](https://yostyang.github.io/pane/) · [下载预览版](https://github.com/yostyang/pane/releases/tag/v0.1.0)
+[产品页面](https://yostyang.github.io/pane/) · [English](https://yostyang.github.io/pane/en/) · [下载预览版](https://github.com/yostyang/pane/releases/tag/v0.1.0)
 
 从 [Mac一键优化 2.19.4](https://github.com/yostyang/mac-optimizer/tree/a4e7fbb660bee52ae6aef73a97cfe5973f21e946) 的分屏能力提取并重新设计。macOS 13+，支持 Apple 芯片与 Intel；没有第三方依赖。
 

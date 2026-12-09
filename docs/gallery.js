@@ -2,30 +2,28 @@ const controls = document.querySelector('.gallery-controls');
 const shot = document.querySelector('#shot');
 const link = document.querySelector('#shot-link');
 const caption = document.querySelector('#shot-caption');
-const pages = {
-  layout: ['layout-reference', '分区画布', '选择显示器，拖动分隔线或直接输入比例。'],
-  modes: ['modes', '工作模式', '勾选已经打开的窗口，保存位置和大小。'],
-  rules: ['rules', '应用分区', '选择窗口、屏幕与分区，再预览归位。'],
-};
-let page = 'layout';
-let theme = 'dark';
+const imageDirectory = new URL('.', shot.src);
+let selectedPage = controls.querySelector('[data-page][aria-pressed="true"]');
+let selectedTheme = controls.querySelector('[data-theme][aria-pressed="true"]');
 
 controls.addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
-
-  if (button.dataset.page) page = button.dataset.page;
-  if (button.dataset.theme) theme = button.dataset.theme;
-  for (const option of controls.querySelectorAll('button')) {
-    option.setAttribute('aria-pressed', String(option.dataset.page === page || option.dataset.theme === theme));
+  if (button.dataset.page) {
+    selectedPage.setAttribute('aria-pressed', 'false');
+    selectedPage = button;
+  } else if (button.dataset.theme) {
+    selectedTheme.setAttribute('aria-pressed', 'false');
+    selectedTheme = button;
+  } else {
+    return;
   }
+  button.setAttribute('aria-pressed', 'true');
 
-  const [filename, name, description] = pages[page];
-  const src = `screenshots/${filename}-${theme}.png`;
+  const src = new URL(`${selectedPage.dataset.page}-${selectedTheme.dataset.theme}.png`, imageDirectory).href;
   shot.src = src;
-  shot.alt = `${name}：${description}`;
+  shot.alt = selectedPage.dataset.caption;
   link.href = src;
-  link.setAttribute('aria-label', `查看${name}的原尺寸截图`);
   caption.textContent = shot.alt;
 });
 controls.hidden = false;

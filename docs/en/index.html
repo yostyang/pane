@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Pane is a native macOS window manager. Set up zones for each display, snap windows with a shortcut or drag, and save layouts you want to use again.">
+  <meta name="theme-color" content="#091310">
+  <meta property="og:title" content="Pane · Window tiling for macOS">
+  <meta property="og:description" content="Give every window a place. Design display layouts, snap windows into place, and restore saved setups.">
+  <meta property="og:image" content="https://yostyang.github.io/pane/screenshots/layout-reference-dark.png">
+  <title>Pane · Window tiling for macOS</title>
+  <link rel="canonical" href="https://yostyang.github.io/pane/en/">
+  <link rel="alternate" hreflang="zh-CN" href="https://yostyang.github.io/pane/">
+  <link rel="alternate" hreflang="en" href="https://yostyang.github.io/pane/en/">
+  <link rel="alternate" hreflang="x-default" href="https://yostyang.github.io/pane/">
+  <link rel="icon" type="image/svg+xml" href="../pane.svg">
+  <link rel="stylesheet" href="../site.css">
+  <script src="../gallery.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <nav class="wrap nav" aria-label="Main navigation">
+      <a class="brand" href="#top"><img src="../pane.svg" alt="" width="30" height="30">Pane</a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#gallery">Screenshots</a>
+        <a href="#install">Install</a>
+      </div>
+      <div class="nav-end">
+        <a class="language" href="../" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+        <a class="nav-github" href="https://github.com/yostyang/pane">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap hero-inner">
+        <a class="version" href="https://github.com/yostyang/pane/releases/tag/v0.1.0"><span class="dot" aria-hidden="true"></span>Pane 0.1.0 Preview</a>
+        <h1 id="headline">Give every window<br><span class="gradient">a place</span></h1>
+        <p class="intro">Set up zones for each display and snap windows into place with a keystroke or a drag. Save the layouts you use so you can pick up where you left off.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.1.0/Pane-0.1.0.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
+            Download for macOS
+          </a>
+          <a class="button secondary" href="#gallery">See screenshots</a>
+        </div>
+        <p class="meta">macOS 13 or later <span aria-hidden="true">·</span> Apple silicon and Intel</p>
+        <figure class="hero-shot">
+          <img src="../screenshots/layout-reference-dark.png" width="1080" height="760" fetchpriority="high" alt="Pane in dark mode, with a wide zone on the left and two stacked zones on the right.">
+          <figcaption>One wide zone for your main window, two stacked zones on the right. Screenshots show the Chinese interface.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="features" class="section wrap" aria-labelledby="features-title">
+      <div class="section-head">
+        <p class="eyebrow">Layouts and shortcuts</p>
+        <h2 id="features-title">Build a layout, then fill it</h2>
+        <p>Start with side by side, ultrawide, or four equal zones. Tweak the layout independently on each display.</p>
+      </div>
+      <div class="features">
+        <article class="card featured">
+          <div class="diagram" aria-hidden="true"><span></span><span></span><span></span></div>
+          <h3>Set your own proportions</h3>
+          <p>Use two to four columns per display and split any column into two zones. Drag a divider to resize it, or type an exact percentage.</p>
+        </article>
+        <article class="card">
+          <div class="shortcut"><kbd>⌃⌥ Space</kbd><span aria-hidden="true">→</span><kbd>1</kbd></div>
+          <h3>Snap to a numbered zone</h3>
+          <p>Open the quick panel and press a zone number. You can also hold Shift while dragging a window, then drop it in the highlighted zone.</p>
+        </article>
+        <article class="card">
+          <h3>Save a workspace</h3>
+          <p>Save the positions of selected windows as a Work Mode. Preview the restore before moving anything, and undo it if you need to.</p>
+        </article>
+        <article class="card">
+          <h3>Assign windows to zones</h3>
+          <p>Assign specific windows and switch between windows stacked in the same zone. You can also import layouts from Mac Optimizer.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="gallery" class="section wrap" aria-labelledby="gallery-title">
+      <div class="section-head">
+        <p class="eyebrow">App screenshots</p>
+        <h2 id="gallery-title">See Pane in action</h2>
+      </div>
+      <div class="gallery">
+        <div class="gallery-controls" hidden>
+          <div class="switcher" role="group" aria-label="Choose a screen">
+            <button type="button" data-page="layout-reference" data-caption="Layout editor: choose a display, drag dividers, or enter exact proportions." aria-pressed="true">Layout editor</button>
+            <button type="button" data-page="modes" data-caption="Work Modes: select open windows and save their positions and sizes." aria-pressed="false">Work Modes</button>
+            <button type="button" data-page="rules" data-caption="App zones: choose a window, display, and zone before previewing the move." aria-pressed="false">App zones</button>
+          </div>
+          <div class="switcher" role="group" aria-label="Choose an appearance">
+            <button type="button" data-theme="dark" aria-pressed="true">Dark</button>
+            <button type="button" data-theme="light" aria-pressed="false">Light</button>
+          </div>
+        </div>
+        <figure>
+          <a id="shot-link" href="../screenshots/layout-reference-dark.png" aria-label="View full-size screenshot">
+            <img id="shot" src="../screenshots/layout-reference-dark.png" width="1080" height="760" alt="Layout editor: choose a display, drag dividers, or enter exact proportions." loading="lazy">
+          </a>
+          <figcaption id="shot-caption" aria-live="polite">Layout editor: choose a display, drag dividers, or enter exact proportions.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="install" class="section wrap" aria-labelledby="install-title">
+      <div class="install">
+        <div>
+          <p class="eyebrow">Installation</p>
+          <h2 id="install-title">Open Pane and pick a layout</h2>
+          <ol class="steps">
+            <li>Download and unzip the ZIP file, then open <span lang="zh-CN">分寸.app</span>.</li>
+            <li>Click the Accessibility setup button (<span lang="zh-CN">开启辅助功能</span>) and grant access to Pane (<span lang="zh-CN">分寸</span>) in System Settings.</li>
+            <li>Choose a layout and a window, then place the window in a zone.</li>
+          </ol>
+          <p class="notice">Version 0.1.0 is a preview and has not been notarized by Apple. End-to-end testing of window sizing, global shortcuts, Shift drag, and Work Mode restore is still pending. <a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md">Read the validation notes (Chinese)</a></p>
+        </div>
+        <div class="install-action">
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.1.0/Pane-0.1.0.zip">Download 0.1.0 Preview</a>
+          <a class="release-link" href="https://github.com/yostyang/pane/releases/tag/v0.1.0">Release notes and SHA-256</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <span>Pane grew out of the window tiling tools in <a href="https://github.com/yostyang/mac-optimizer">Mac Optimizer</a>.</span>
+    <a href="https://github.com/yostyang/pane/issues">Report an issue</a>
+  </footer>
+</body>
+</html>

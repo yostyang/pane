@@ -10,6 +10,9 @@
   <meta property="og:image" content="https://yostyang.github.io/pane/screenshots/layout-reference-dark.png">
   <title>分寸 Pane · macOS 分屏工具</title>
   <link rel="canonical" href="https://yostyang.github.io/pane/">
+  <link rel="alternate" hreflang="zh-CN" href="https://yostyang.github.io/pane/">
+  <link rel="alternate" hreflang="en" href="https://yostyang.github.io/pane/en/">
+  <link rel="alternate" hreflang="x-default" href="https://yostyang.github.io/pane/">
   <link rel="icon" type="image/svg+xml" href="pane.svg">
   <link rel="stylesheet" href="site.css">
   <script src="gallery.js" defer></script>
@@ -24,7 +27,10 @@
         <a href="#gallery">实机界面</a>
         <a href="#install">安装</a>
       </div>
-      <a class="nav-github" href="https://github.com/yostyang/pane">GitHub <span aria-hidden="true">↗</span></a>
+      <div class="nav-end">
+        <a class="language" href="en/" hreflang="en" lang="en">English</a>
+        <a class="nav-github" href="https://github.com/yostyang/pane">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
     </nav>
   </header>
 
@@ -85,9 +91,9 @@
       <div class="gallery">
         <div class="gallery-controls" hidden>
           <div class="switcher" role="group" aria-label="选择页面">
-            <button type="button" data-page="layout" aria-pressed="true">分区画布</button>
-            <button type="button" data-page="modes" aria-pressed="false">工作模式</button>
-            <button type="button" data-page="rules" aria-pressed="false">应用分区</button>
+            <button type="button" data-page="layout-reference" data-caption="分区画布：选择显示器，拖动分隔线或直接输入比例。" aria-pressed="true">分区画布</button>
+            <button type="button" data-page="modes" data-caption="工作模式：勾选已经打开的窗口，保存位置和大小。" aria-pressed="false">工作模式</button>
+            <button type="button" data-page="rules" data-caption="应用分区：选择窗口、屏幕与分区，再预览归位。" aria-pressed="false">应用分区</button>
           </div>
           <div class="switcher" role="group" aria-label="选择外观">
             <button type="button" data-theme="dark" aria-pressed="true">深色</button>
@@ -95,7 +101,7 @@
           </div>
         </div>
         <figure>
-          <a id="shot-link" href="screenshots/layout-reference-dark.png" aria-label="查看分区画布的原尺寸截图">
+          <a id="shot-link" href="screenshots/layout-reference-dark.png" aria-label="查看原尺寸截图">
             <img id="shot" src="screenshots/layout-reference-dark.png" width="1080" height="760" alt="分区画布：选择显示器，拖动分隔线或直接输入比例。" loading="lazy">
           </a>
           <figcaption id="shot-caption" aria-live="polite">分区画布：选择显示器，拖动分隔线或直接输入比例。</figcaption>
