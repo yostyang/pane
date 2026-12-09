@@ -42,5 +42,5 @@ codesign --verify --deep --strict "$APP"
 ditto -c -k --keepParent --norsrc "$APP" build/Pane-0.1.0.zip
 rm -rf build/分寸.app
 ditto --noextattr "$APP" build/分寸.app
-shasum -a 256 build/Pane-0.1.0.zip > build/Pane-0.1.0.zip.sha256
+(cd build && shasum -a 256 Pane-0.1.0.zip > Pane-0.1.0.zip.sha256)
 printf 'Built %s (%s)\n' "$ROOT/build/分寸.app" "${ARCHS[*]}"
