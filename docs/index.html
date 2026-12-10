@@ -23,6 +23,7 @@
     <nav class="wrap nav" aria-label="主导航">
       <a class="brand" href="#top"><img src="pane.svg" alt="" width="30" height="30">分寸 <span>Pane</span></a>
       <div class="nav-links">
+        <a href="#video">宣传片</a>
         <a href="#features">功能</a>
         <a href="#gallery">实机界面</a>
         <a href="#install">安装</a>
@@ -45,7 +46,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
             下载 macOS 版
           </a>
-          <a class="button secondary" href="#gallery">查看实机界面</a>
+          <a class="button secondary" href="#video">观看宣传片</a>
         </div>
         <p class="meta">macOS 13 及以上 <span aria-hidden="true">·</span> Apple 芯片与 Intel</p>
         <figure class="hero-shot">
@@ -53,6 +54,22 @@
           <figcaption>主窗口放左边，右侧上下各留一格。</figcaption>
         </figure>
       </div>
+    </section>
+
+    <section id="video" class="section wrap" aria-labelledby="video-title">
+      <div class="section-head">
+        <h2 id="video-title">40 秒看懂分寸</h2>
+        <p>从划分屏幕到恢复常用窗口位置，看看分寸怎么用。</p>
+      </div>
+      <figure class="film">
+        <video controls playsinline preload="none" width="1920" height="1080"
+          poster="media/pane-promo-poster.jpg" aria-label="分寸 40 秒宣传片">
+          <source src="media/pane-promo.mp4" type="video/mp4">
+          <track kind="subtitles" src="media/pane-promo-en.vtt" srclang="en" label="English">
+          <p>当前浏览器无法播放视频。<a href="media/pane-promo.mp4">打开 MP4</a>。</p>
+        </video>
+        <figcaption>实机截图与操作示意 <span aria-hidden="true">·</span> <a href="media/pane-promo.mp4">打开 MP4</a></figcaption>
+      </figure>
     </section>
 
     <section id="features" class="section wrap" aria-labelledby="features-title">

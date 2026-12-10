@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.370 --> 00:00:04.850
+Give every window a place.
+Split, snap, and restore with Pane for macOS.
+
+00:00:05.400 --> 00:00:12.350
+A layout for each display.
+Drag dividers, enter exact proportions, or split a column in two.
+
+00:00:12.850 --> 00:00:18.600
+Press Control–Option–Space, then a zone number.
+You can also hold Shift while dragging a window.
+
+00:00:19.120 --> 00:00:24.850
+Save the positions of selected windows as a Work Mode.
+Preview the restore before confirming.
+
+00:00:25.400 --> 00:00:32.350
+Assign windows to a display and zone.
+Switch between windows stacked in the same zone.
+
+00:00:33.000 --> 00:00:39.900
+Get the Pane 0.1.0 preview at yostyang.github.io/pane/
+macOS 13 or later · Apple silicon and Intel
