@@ -25,6 +25,7 @@ final class FakeDriver: SplitWindowDriver {
     var transform: ((CGRect) -> CGRect)?
     func trusted() -> Bool { allowed }
     var armedWindow: AnyObject? { armed.map { $0 as NSString } }
+    var armedTitle: String? { armed.map { "Title " + $0 } }
     func focusedFrame(pid: pid_t) -> CGRect? { arm(active) }
     func arm(_ window: AnyObject) -> CGRect? {
         guard let key = window as? String, let frame = frames[key] else { armed = nil; return nil }
@@ -145,6 +146,82 @@ final class SplitTests: XCTestCase {
         XCTAssertTrue(driver.writes.isEmpty)
     }
 
+    func testPerDisplayDraftAndSaveNeverMoveAWindow() {
+        let (controller, driver, _, _) = fixture()
+        controller.prefs.setGap(12)
+        let model = AppModel(controller: controller, defaults: defaults, previewOnly: true)
+        model.preset(LayoutPreset.all[3])
+        model.updateGap(19)
+        XCTAssertEqual(model.editingLayout.columns, [67, 33])
+        XCTAssertEqual(model.editingLayout.gap, 19)
+        XCTAssertEqual(model.savedLayout.columns, [50, 50])
+        XCTAssertEqual(model.savedLayout.gap, 12)
+        model.selectDisplay("left")
+        XCTAssertFalse(model.hasDraft)
+        XCTAssertEqual(model.editingLayout.columns, [25, 50, 25])
+        model.updateColumns([60, 40], on: "main")
+        XCTAssertFalse(model.hasDraft, "A late gesture must not edit another screen")
+        model.selectDisplay("main")
+        XCTAssertTrue(model.hasDraft)
+        model.saveLayout()
+        XCTAssertEqual(model.savedLayout.rows, [[], [50, 50]])
+        XCTAssertEqual(controller.prefs.gap(for: "main"), 19)
+        XCTAssertEqual(controller.prefs.gap(for: "left"), 12)
+        XCTAssertFalse(model.hasDraft)
+        XCTAssertTrue(driver.writes.isEmpty)
+    }
+
+    func testPanelKeepsTheOriginalWindowAndUsesSavedLayout() throws {
+        let (controller, driver, _, _) = fixture()
+        let model = AppModel(controller: controller, defaults: defaults, previewOnly: true)
+        let original = try XCTUnwrap(driver.frames["first"])
+        model.preset(LayoutPreset.all[3])
+        let session = QuickPanelSession(controller: controller, fallbackDisplayID: "main", pendingDisplays: Set(model.drafts.keys))
+        XCTAssertTrue(session.hasDraftOnScreen)
+        XCTAssertEqual(session.layout?.zones.count, 2)
+        XCTAssertEqual(session.capture?.title, "Title first")
+        session.step(-1)
+        XCTAssertEqual(session.selection, 1)
+        driver.active = "second"
+        controller.capture()
+        XCTAssertTrue(session.apply(session.selection)?.reachedZone == true)
+        XCTAssertEqual(driver.writes.first?.0, "first")
+        _ = controller.undoLast()
+        XCTAssertEqual(driver.frames["first"], original)
+        XCTAssertEqual(driver.writes.last?.0, "first")
+    }
+
+    func testPanelRejectsChangedLayoutIncludingGapAndDisconnectedScreen() {
+        let (controller, driver, _, screens) = fixture()
+        let session = QuickPanelSession(controller: controller, fallbackDisplayID: "main")
+        var revised = controller.prefs.layout(for: "main")
+        revised.gap = 23
+        XCTAssertTrue(controller.prefs.save(revised, for: "main"))
+        XCTAssertTrue(session.apply(0)?.message.contains("布局已变化") == true)
+        XCTAssertTrue(session.requiresReopen)
+        let next = QuickPanelSession(controller: controller, fallbackDisplayID: "main")
+        screens.displays.removeAll { $0.uuid == "main" }
+        XCTAssertTrue(next.apply(0)?.message.contains("已断开") == true)
+        XCTAssertTrue(driver.writes.isEmpty)
+    }
+
+    func testPanelDoesNotUseNewFocusWhenCapturedWindowCloses() {
+        let (controller, driver, _, _) = fixture()
+        let session = QuickPanelSession(controller: controller, fallbackDisplayID: "main")
+        driver.frames["first"] = nil
+        driver.active = "second"
+        XCTAssertTrue(session.apply(0)?.message.contains("已关闭") == true)
+        XCTAssertTrue(driver.writes.isEmpty)
+    }
+
+    func testPanelKeyRoutingKeepsModifiersAndRepeatedPlacementsOut() {
+        XCTAssertEqual(QuickPanelKey(code: 126, characters: nil, modifiers: [], repeating: true), .offset(-1))
+        XCTAssertEqual(QuickPanelKey(code: 36, characters: nil, modifiers: [], repeating: false), .apply)
+        XCTAssertEqual(QuickPanelKey(code: 19, characters: "2", modifiers: [], repeating: false), .zone(1))
+        XCTAssertNil(QuickPanelKey(code: 19, characters: "2", modifiers: [.command], repeating: false))
+        XCTAssertNil(QuickPanelKey(code: 19, characters: "2", modifiers: [], repeating: true))
+    }
+
     func testNoPermissionOrDisconnectedDisplayNeverWrites() {
         let (controller, driver, _, screens) = fixture()
         driver.allowed = false
@@ -209,7 +286,44 @@ final class WorkTests: XCTestCase {
     }
     func testRestoreUsesEachConcreteWindowAtMostOnce() throws {
         var saved = try layout(); saved.windows.append(saved.windows[0])
-        XCTAssertEqual(WorkPlanner.plan(layout: saved, displays: [screen], primaryHeight: 900, live: [window()]).movable, 1)
+        var moved = window(); moved.frame.origin.x += 100
+        XCTAssertEqual(WorkPlanner.plan(layout: saved, displays: [screen], primaryHeight: 900, live: [moved]).movable, 1)
+    }
+    func testRestoreSelectionKeepsExcludedSlotsWhenPlanChanges() throws {
+        var saved = try layout()
+        let other = window(id: 2, title: "Reference")
+        saved.windows = try WorkPlanner.capture(name: "Write", selected: [1, 2], live: [window(), other], displays: [screen], primaryHeight: 900, now: Date()).get().windows
+        let live = [window(), other].map { item -> LiveWindow in var moved = item; moved.frame.origin.x += 100; return moved }
+        let first = WorkPlanner.plan(layout: saved, displays: [screen], primaryHeight: 900, live: live)
+        var preview = WorkRestorePreview(layout: saved, plan: first)
+        preview.setSelected(1, false)
+        XCTAssertEqual(preview.selected, [0]); XCTAssertEqual(preview.uncheckedCount, 1)
+        var replacement = live[0]; replacement.pid += 1
+        let changed = WorkPlanner.plan(layout: saved, displays: [screen], primaryHeight: 900, live: [replacement, live[1]])
+        XCTAssertNotEqual(changed, first)
+        preview.plan = changed
+        XCTAssertEqual(preview.selected, [0])
+        preview.plan = WorkPlanner.plan(layout: saved, displays: [], primaryHeight: 900, live: live)
+        XCTAssertTrue(preview.selected.isEmpty); XCTAssertEqual(preview.skipCount, 2)
+    }
+
+    func testUndoOnlyContainsSelectedWindowsThatActuallyChanged() {
+        final class Mover: WorkWindowMoving {
+            var frames = [UInt32: CGRect]()
+            var writes: [UInt32] = []
+            func currentFrame(id: UInt32) -> CGRect? { frames[id] }
+            func move(id: UInt32, to frame: CGRect) -> CGRect? { writes.append(id); frames[id] = frame; return frame }
+        }
+        let mover = Mover(), target = CGRect(x: 20, y: 40, width: 600, height: 400)
+        let away = target.offsetBy(dx: 100, dy: 0)
+        mover.frames = [1: away, 2: away, 3: target]
+        let steps = [UInt32(1), 2, 3].map { WorkStep.move(windowID: $0, app: "Writer", title: "Window \($0)", display: "Main", rect: target) }
+        let plan = WorkPlan(layoutID: UUID(), layoutName: "Write", steps: steps)
+        let result = WorkApply.apply(plan: plan, including: [0, 2], mover: mover)
+        XCTAssertEqual(mover.writes, [1]); XCTAssertEqual(result.undo.map(\.id), [1])
+        XCTAssertEqual(result.skipped, [.alreadyPlaced(app: "Writer", title: "Window 3")])
+        _ = WorkApply.undo(result.undo, mover: mover)
+        XCTAssertEqual(mover.frames, [1: away, 2: away, 3: target])
     }
     func testWindowRaisingActivatesExistingProcessBeforeRaising() {
         var order: [String] = []

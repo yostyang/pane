@@ -31,6 +31,7 @@ final class AppModel: ObservableObject {
     @Published var revision = 0
     @Published var trusted = false
     @Published var targetName = "尚未选中窗口"
+    @Published private(set) var targetTitle: String?
     @Published var notice = ""
     @Published var dragEnabled = false
     @Published var live: [LiveWindow] = []
@@ -38,11 +39,14 @@ final class AppModel: ObservableObject {
     @Published var modes: [WorkLayout] = []
     @Published var rules: [AppZone] = []
     @Published var modeName = ""
-    @Published var modePlan: WorkPlan?
+    @Published var modePreview: WorkRestorePreview?
+    @Published private(set) var modeResultLines: [String] = []
     @Published var rulePlan: [AppZonePlanner.Step]?
     @Published var resultLines: [String] = []
     @Published var batchUndo: [WorkUndoItem] = []
     @Published var hotkeyNotice = ""
+    @Published private(set) var drafts: [String: LayoutConfiguration] = [:]
+    private var batchIsMode = false
     private var undoIdentity: [UInt32: LiveWindow] = [:]
     private var editUndo: (modes: [WorkLayout], rules: [AppZone])?
     private var rulePreviewSource: [AppZone]?
@@ -75,31 +79,25 @@ final class AppModel: ObservableObject {
 
     var prefs: SplitPrefs { controller.prefs }
     var display: SplitDisplay? { displays.first { $0.uuid == displayID } }
-    var columns: [Int] { prefs.weights(displayID).map(SplitCustom.percents) ?? [50, 50] }
-    var rows: [[Int]] {
-        let values = prefs.rowPercents(displayID)
-        return values.count == columns.count ? values : Array(repeating: [], count: columns.count)
-    }
-    var names: [String] { SplitNames.names(columns: columns, rows: rows) }
+    var savedLayout: LayoutConfiguration { prefs.layout(for: displayID) }
+    var columns: [Int] { savedLayout.columns }
+    var rows: [[Int]] { savedLayout.rows }
+    var names: [String] { savedLayout.names }
+    var editingLayout: LayoutConfiguration { drafts[displayID] ?? savedLayout }
+    var hasDraft: Bool { drafts[displayID] != nil }
+    var canPlace: Bool { trusted && display != nil && controller.capturedWindow != nil && !hasDraft }
     var canUndo: Bool { controller.canUndo || !batchUndo.isEmpty }
+    var canUndoMode: Bool { batchIsMode && !batchUndo.isEmpty }
     var canUndoEdit: Bool { editUndo != nil }
     var target: SplitTarget? { controller.captured ?? controller.tracker.lastExternal }
     var shownNotice: String { notice.isEmpty ? controller.last : notice }
-    var previewLines: [String] {
-        if let plan = modePlan {
-            return plan.steps.map { step in
-                switch step {
-                case .move(_, let app, let title, let display, _): return "\(app)\(title.isEmpty ? "" : " · " + title) → \(display) · 保存的位置"
-                case .skip(let reason): return reason.text(en: false)
-                }
-            }
-        }
-        return rulePlan?.map { AppZonePlanner.stepLine($0, en: false) } ?? []
-    }
 
     func refreshDisplays() {
-        displays = controller.screens.displays
-        for d in displays where prefs.weights(d.uuid) == nil {
+        let connected = controller.screens.displays
+        let unconfigured = connected.filter { prefs.weights($0.uuid) == nil }
+        guard connected != displays || !unconfigured.isEmpty else { return }
+        displays = connected
+        for d in unconfigured {
             prefs.set(d.visible.width / max(1, d.visible.height) > 2.2 ? .threeCol : .halves, for: d.uuid)
         }
         if !displays.contains(where: { $0.uuid == displayID }) { displayID = displays.first?.uuid ?? "" }
@@ -111,34 +109,78 @@ final class AppModel: ObservableObject {
         trusted = controller.driver.trusted()
         if capture { controller.capture() }
         targetName = target?.name ?? "尚未选中窗口"
+        targetTitle = controller.capturedWindow?.title
     }
 
     func selectDisplay(_ id: String) { displayID = id; selectedZone = 0; changed() }
 
     func changed() {
         revision += 1
-        selectedZone = min(max(0, selectedZone), max(0, names.count - 1))
+        clampSelectedZone()
         // A stale preview must never become an executable plan after an edit.
-        modePlan = nil; rulePlan = nil; rulePreviewSource = nil
+        rulePlan = nil; rulePreviewSource = nil
     }
 
     func preset(_ preset: LayoutPreset) {
-        guard display != nil else { return }
-        prefs.setCustom(preset.columns, for: displayID)
-        for (i, row) in preset.rows.enumerated() { prefs.setRowPercents(row.isEmpty ? nil : row, column: i, for: displayID) }
-        changed(); notice = "已使用「\(preset.title)」布局。选择分区后再移动窗口。"
+        editLayout(LayoutConfiguration(columns: preset.columns, rows: preset.rows, gap: editingLayout.gap))
     }
 
-    func updateColumns(_ values: [Int]) { prefs.setCustom(values, for: displayID); changed() }
-    func updateRows(_ values: [Int]?, column: Int) {
-        // Presets become custom without losing their current proportions.
-        if prefs.custom(displayID) == nil { prefs.setCustom(columns, for: displayID) }
-        prefs.setRowPercents(values, column: column, for: displayID); changed()
+    func updateColumns(_ values: [Int], on displayID: String? = nil) {
+        guard displayID == nil || displayID == self.displayID else { return }
+        var draft = editingLayout
+        draft.columns = values
+        draft.rows = values.indices.map { draft.rows[safe: $0] ?? [] }
+        editLayout(draft)
     }
-    func updateGap(_ value: Int) { prefs.setGap(value); changed() }
+    func updateRows(_ values: [Int]?, column: Int, on displayID: String? = nil) {
+        guard displayID == nil || displayID == self.displayID else { return }
+        var draft = editingLayout
+        guard draft.rows.indices.contains(column) else { return }
+        draft.rows[column] = values ?? []
+        editLayout(draft)
+    }
+    func updateGap(_ value: Int) {
+        var draft = editingLayout
+        draft.gap = value
+        editLayout(draft)
+    }
+    func resetLayout() {
+        var standard = LayoutConfiguration.standard
+        standard.gap = editingLayout.gap
+        editLayout(standard)
+    }
+
+    private func editLayout(_ draft: LayoutConfiguration) {
+        guard display != nil, draft.isValid else { return }
+        drafts[displayID] = draft == savedLayout ? nil : draft
+        clampSelectedZone()
+    }
+
+    private func clampSelectedZone() {
+        selectedZone = min(max(0, selectedZone), max(0, editingLayout.names.count - 1))
+    }
+
+    func saveLayout() {
+        guard let draft = drafts[displayID] else { return }
+        guard controller.screens.displays.contains(where: { $0.uuid == displayID }),
+              prefs.save(draft, for: displayID) else {
+            notice = "无法保存，请确认显示器仍已连接。"
+            return
+        }
+        drafts[displayID] = nil
+        changed()
+        notice = "布局已保存。窗口保持原位。"
+    }
+
+    func discardLayout() {
+        drafts[displayID] = nil
+        clampSelectedZone()
+        notice = "已放弃此屏幕的草稿。"
+    }
 
     func place(_ index: Int? = nil) {
         guard !previewOnly else { return }
+        guard !hasDraft else { notice = "先保存或放弃草稿，再移动窗口。"; return }
         refreshTarget()
         notice = controller.place(index: index ?? selectedZone, on: displayID)
         SplitHUD.show(notice); objectWillChange.send()
@@ -147,15 +189,21 @@ final class AppModel: ObservableObject {
     func undoMove() {
         guard !previewOnly, controller.driver.trusted() else { return }
         if !batchUndo.isEmpty {
+            refreshDisplays()
             let current = windows.liveWindows()
             let eligible = batchUndo.filter { item in
                 guard let before = undoIdentity[item.id], let now = current.first(where: { $0.id == item.id }) else { return false }
                 return before.pid == now.pid && before.appKey == now.appKey && displays.contains { $0.uuid == before.displayUUID }
             }
-            let missing = batchUndo.count - eligible.count
+            let unavailable = batchUndo.filter { item in !eligible.contains { $0.id == item.id } }
             let result = WorkApply.undo(eligible, mover: windows)
             notice = WorkApply.undoSummary(restored: result.restored, skipped: result.skipped, en: false)
-            if missing > 0 { notice += "\(missing) 个原窗口或屏幕不再可用，已跳过。" }
+            if !unavailable.isEmpty { notice += "\(unavailable.count) 个原窗口或屏幕不再可用，已跳过。" }
+            if batchIsMode {
+                modeResultLines = result.restored.map { "\($0) · 已撤销恢复" }
+                    + result.skipped.map { $0.text(en: false) }
+                    + unavailable.map { "\(windowName($0.app, $0.title)) · 原窗口或屏幕不再可用" }
+            }
             batchUndo = eligible.filter { item in
                 guard let current = windows.currentFrame(id: item.id) else { return false }
                 return SplitLayout.classify(target: item.frame, actual: current) != .ok
@@ -187,7 +235,7 @@ final class AppModel: ObservableObject {
 
     func saveMode() {
         guard !previewOnly else { return }
-        refreshWindows()
+        refreshWindows(); guard trusted else { return }
         let captured = WorkPlanner.capture(name: modeName, selected: selectedWindows, live: live, displays: displays,
             primaryHeight: controller.screens.primaryHeight, now: Date(), existingNames: modes.map(\.name))
         switch captured {
@@ -200,31 +248,48 @@ final class AppModel: ObservableObject {
 
     func deleteMode(_ mode: WorkLayout) {
         editUndo = (modes, rules); modes.removeAll { $0.id == mode.id }; WorkStore(defaults).write(modes)
-        modePlan = nil; notice = "已删除「\(mode.name)」，可以撤销编辑。"
+        if modePreview?.layout.id == mode.id { modePreview = nil }
+        notice = "已删除「\(mode.name)」，可以撤销编辑。"
     }
 
     func previewMode(_ mode: WorkLayout) {
         refreshWindows(); guard trusted else { return }
+        refreshDisplays()
         rulePlan = nil
-        modePlan = WorkPlanner.plan(layout: mode, displays: displays, primaryHeight: controller.screens.primaryHeight, live: live)
-        notice = "请核对恢复预览。确认前不会移动窗口。"
+        let plan = WorkPlanner.plan(layout: mode, displays: displays, primaryHeight: controller.screens.primaryHeight, live: live)
+        modePreview = WorkRestorePreview(layout: mode, plan: plan, excluded: modePreview?.layout == mode ? modePreview?.excluded ?? [] : [])
+        notice = "确认前，窗口保持原位。"
+    }
+
+    func cancelModePreview() {
+        notice = modePreview == nil ? "" : "已取消恢复预览。"
+        modePreview = nil
     }
 
     func confirmMode() {
-        guard let plan = modePlan, let mode = modes.first(where: { $0.id == plan.layoutID }), trusted else { return }
-        refreshWindows()
-        let fresh = WorkPlanner.plan(layout: mode, displays: controller.screens.displays, primaryHeight: controller.screens.primaryHeight, live: live)
-        guard fresh == plan else { modePlan = fresh; notice = "窗口或屏幕发生变化，已更新预览，请再次核对。"; return }
-        let outcome = WorkApply.apply(plan: fresh, mover: windows)
-        rememberBatch(outcome.undo)
-        resultLines = outcome.moved.map { "\($0.app)：\($0.limited ? "尺寸受限制" : "已恢复")" } + outcome.skipped.map { $0.text(en: false) }
+        guard !previewOnly, var preview = modePreview, modes.contains(preview.layout), !preview.selected.isEmpty else { return }
+        refreshWindows(); guard trusted else { return }
+        refreshDisplays()
+        let fresh = WorkPlanner.plan(layout: preview.layout, displays: displays, primaryHeight: controller.screens.primaryHeight, live: live)
+        guard fresh == preview.plan else {
+            preview.plan = fresh; modePreview = preview
+            notice = "窗口或屏幕已有变化。已更新预览，请再确认一次。"
+            return
+        }
+        let outcome = WorkApply.apply(plan: fresh, including: preview.selected, mover: windows)
+        rememberBatch(outcome.undo, fromMode: true)
+        modeResultLines = outcome.moved.map { "\(windowName($0.app, $0.title)) · \($0.limited ? "已移动，尺寸受限" : "已恢复")" }
+            + outcome.skipped.map { $0.text(en: false) }
         notice = "已恢复 \(outcome.moved.count) 个窗口，跳过 \(outcome.skipped.count) 项。"
-        modePlan = nil
+        if preview.uncheckedCount > 0 { notice += "\(preview.uncheckedCount) 项未选。" }
+        modePreview = nil
     }
 
-    private func rememberBatch(_ items: [WorkUndoItem]) {
+    private func windowName(_ app: String, _ title: String) -> String { title.isEmpty ? app : "\(app) · \(title)" }
+
+    private func rememberBatch(_ items: [WorkUndoItem], fromMode: Bool = false) {
         guard !items.isEmpty else { return }
-        controller.clearUndo(); batchUndo = items
+        controller.clearUndo(); batchUndo = items; batchIsMode = fromMode
         undoIdentity = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -245,7 +310,7 @@ final class AppModel: ObservableObject {
 
     func previewRules() {
         refreshWindows(); guard trusted else { return }
-        modePlan = nil; rulePreviewSource = rules
+        rulePreviewSource = rules
         rulePlan = AppZonePlanner.planAll(assignments: rules, displays: displays, prefs: prefs,
             primaryHeight: controller.screens.primaryHeight, live: live)
         notice = "请核对应用分区预览。"
@@ -276,11 +341,15 @@ final class AppModel: ObservableObject {
         guard let previous = editUndo else { return }
         modes = previous.modes; rules = previous.rules
         WorkStore(defaults).write(modes); AppZoneStore(defaults).write(rules); editUndo = nil
-        modePlan = nil; rulePlan = nil; notice = "已撤销最近一次编辑。"
+        modePreview = nil; rulePlan = nil; notice = "已撤销最近一次编辑。"
     }
 
     func importOptimizer() {
         let count = PanePreferences.importOptimizer(into: defaults)
+        if count > 0 {
+            drafts.removeAll()
+            modePreview = nil; rulePlan = nil; rulePreviewSource = nil
+        }
         modes = WorkStore(defaults).layouts(); rules = AppZoneStore(defaults).all()
         refreshDisplays(); notice = count == 0 ? "没有找到可导入的分屏设置。" : "已导入布局、工作模式和应用分区（\(count) 类设置）。"
     }

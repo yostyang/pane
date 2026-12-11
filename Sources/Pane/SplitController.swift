@@ -2,6 +2,25 @@ import AppKit
 import SwiftUI
 import ApplicationServices
 
+struct WindowCapture {
+    let target: SplitTarget
+    let window: AnyObject
+    let frame: CGRect
+    let title: String?
+}
+
+struct PlacementLayout: Equatable {
+    let display: SplitDisplay
+    let primaryHeight: CGFloat
+    let zones: [CGRect]
+    let names: [String]
+}
+
+struct PlacementResult {
+    let message: String
+    let reachedZone: Bool
+}
+
 /// Owns the exact AX window used for an operation. It never launches or terminates apps.
 final class SplitController: ObservableObject {
     static let shared = SplitController()
@@ -9,8 +28,9 @@ final class SplitController: ObservableObject {
     var driver: SplitWindowDriver = AXWindowDriver()
     var prefs = SplitPrefs(PanePreferences.defaults)
     lazy var tracker: SplitAppTracker = SystemAppTracker()
-    var captured: SplitTarget?
-    private var capturedWindow: AnyObject?
+    private(set) var captured: SplitTarget?
+    private(set) var capturedWindow: WindowCapture?
+    private var hasCaptured = false
     @Published var last = "选择一个分区，把当前窗口放进去。"
     @Published private(set) var canUndo = false
     private var undo: CGRect?
@@ -20,12 +40,29 @@ final class SplitController: ObservableObject {
     var didMove: (() -> Void)?
     private(set) var operationVersion = 0
 
-    func capture() {
+    @discardableResult func capture() -> WindowCapture? {
+        hasCaptured = true
         captured = tracker.lastExternal
-        capturedWindow = nil
-        if let target = captured, driver.trusted(), driver.focusedFrame(pid: target.pid) != nil {
-            capturedWindow = driver.armedWindow
-        }
+        capturedWindow = captured.flatMap(captureWindow)
+        return capturedWindow
+    }
+
+    func captureForPanel() -> WindowCapture? {
+        tracker.lastExternal.flatMap(captureWindow)
+    }
+
+    private func captureWindow(_ target: SplitTarget) -> WindowCapture? {
+        guard driver.trusted(), let frame = driver.focusedFrame(pid: target.pid),
+              let window = driver.armedWindow else { return nil }
+        return WindowCapture(target: target, window: window, frame: frame, title: driver.armedTitle)
+    }
+
+    func placementLayout(on displayID: String) -> PlacementLayout? {
+        guard let display = screens.displays.first(where: { $0.uuid == displayID }),
+              let zones = prefs.zones(displayID, in: display.visible) else { return nil }
+        let names = prefs.layout(for: displayID).names
+        guard zones.count == names.count else { return nil }
+        return PlacementLayout(display: display, primaryHeight: screens.primaryHeight, zones: zones, names: names)
     }
 
     func display(for frame: CGRect) -> SplitDisplay? {
@@ -39,33 +76,44 @@ final class SplitController: ObservableObject {
 
     @discardableResult
     func place(index: Int, on displayID: String) -> String {
-        operationVersion += 1
         guard driver.trusted() else { return report("请先为分寸开启辅助功能权限。") }
-        guard let target = captured ?? tracker.lastExternal else { return report("没有目标窗口。先点选要整理的应用。") }
-        let current: CGRect?
-        if let window = capturedWindow { current = driver.arm(window) }
-        else { current = driver.focusedFrame(pid: target.pid) }
-        guard let current else { return report("「\(target.name)」的目标窗口已关闭或不可移动。") }
-        let window = driver.armedWindow
-        guard let display = screens.displays.first(where: { $0.uuid == displayID }),
-              let zones = prefs.zones(displayID, in: display.visible), zones.indices.contains(index),
-              let widths = prefs.weights(displayID) else { return report("屏幕或布局已改变，请重新选择。") }
-        let names = SplitNames.names(columns: SplitCustom.percents(widths), rows: prefs.rowPercents(displayID))
-        let rect = SplitLayout.toAX(zones[index], primaryHeight: screens.primaryHeight)
-        let actual = driver.setFocused(rect)
-        let result = SplitLayout.classify(target: rect, actual: actual)
-        if let actual, actual != current {
-            rememberUndo(frame: current, target: target, window: window)
+        guard let layout = placementLayout(on: displayID) else { return report("屏幕或布局已改变，请重新选择。") }
+        let capture = hasCaptured ? capturedWindow : captureForPanel()
+        guard let capture else { return report("没有可用的目标窗口。先点选要整理的窗口。") }
+        return apply(index: index, layout: layout, capture: capture).message
+    }
+
+    func apply(index: Int, layout: PlacementLayout, capture: WindowCapture) -> PlacementResult {
+        operationVersion += 1
+        func result(_ message: String, reachedZone: Bool = false) -> PlacementResult {
+            PlacementResult(message: report(message), reachedZone: reachedZone)
         }
-        switch result {
+        guard driver.trusted() else { return result("请先为分寸开启辅助功能权限。") }
+        guard let currentLayout = placementLayout(on: layout.display.uuid) else {
+            return result("目标屏幕已断开。重新选择屏幕后再放置。")
+        }
+        guard currentLayout == layout, layout.zones.indices.contains(index) else {
+            return result("屏幕尺寸或布局已变化。重新选择落点后再放置。")
+        }
+        let target = capture.target
+        guard let current = driver.arm(capture.window) else {
+            return result("「\(target.name)」的目标窗口已关闭或不可移动。")
+        }
+        let rect = SplitLayout.toAX(layout.zones[index], primaryHeight: layout.primaryHeight)
+        let actual = driver.setFocused(rect)
+        if let actual, actual != current {
+            rememberUndo(frame: current, target: target, window: capture.window)
+        }
+        switch SplitLayout.classify(target: rect, actual: actual) {
         case .ok:
             tracker.reactivate(target)
-            return report("已把 \(target.name) 放到\(names[index])")
+            return result("已把 \(target.name) 放到\(layout.names[index])", reachedZone: true)
         case .sizeLimited:
             tracker.reactivate(target)
-            return report("已移动 \(target.name)，但尺寸受应用限制。可撤销。")
+            let changed = actual != nil && actual != current
+            return result("「\(target.name)」的尺寸受应用限制。\(changed ? "可撤销。" : "")", reachedZone: true)
         case .notMovable:
-            return report("「\(target.name)」未能到达分区。\(actual != current && actual != nil ? "已保留撤销。" : "")")
+            return result("「\(target.name)」未能到达分区。\(actual != current && actual != nil ? "已保留撤销。" : "")")
         }
     }
 

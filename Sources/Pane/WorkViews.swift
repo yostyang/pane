@@ -3,63 +3,197 @@ import AppKit
 
 struct ModesView: View {
     @ObservedObject var model: AppModel
+    @State private var saving = false
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("找回工作的样子。").font(.system(size: 23, weight: .semibold))
-                        Text("保存选中窗口的位置与大小，下次先预览，再恢复。").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button { model.refreshWindows() } label: { Label("刷新窗口", systemImage: "arrow.clockwise") }
-                }
-                HStack(alignment: .top, spacing: 28) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("已保存的工作模式").font(.system(size: 13, weight: .semibold))
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("工作模式").font(.system(size: 19, weight: .semibold))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
                         if model.modes.isEmpty {
-                            EmptyState(symbol: "rectangle.3.group", title: "保存你的第一个工作模式", detail: "从右侧选几个窗口，给它们起个名字。")
+                            Text("还没有保存的模式").font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         ForEach(model.modes) { mode in
-                            HStack(spacing: 12) {
-                                Image(systemName: "rectangle.3.group").foregroundStyle(Palette.accent)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(mode.name).font(.system(size: 14, weight: .medium))
-                                    Text("\(mode.windows.count) 个窗口 · \(mode.savedAt.formatted(date: .abbreviated, time: .omitted))")
-                                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                            modeRow(mode)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if model.canUndoEdit {
+                    Button("撤销最近的编辑", action: model.undoEdit).font(.system(size: 12))
+                }
+                Button {
+                    model.cancelModePreview(); model.refreshWindows(); saving = true
+                } label: {
+                    Label("保存当前窗口", systemImage: "plus").frame(maxWidth: .infinity)
+                }.accessibilityIdentifier("mode.capture")
+            }.padding(20).frame(width: 248).background(Palette.canvas.opacity(0.45))
+            Divider()
+            if let preview = model.modePreview {
+                WorkRestoreView(model: model, preview: preview)
+            } else if !saving && !model.modeResultLines.isEmpty {
+                result
+            } else {
+                capture
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func modeRow(_ mode: WorkLayout) -> some View {
+        let selected = model.modePreview?.layout.id == mode.id
+        return HStack(spacing: 6) {
+            Button {
+                saving = false; model.previewMode(mode)
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(mode.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text("\(mode.windows.count) 个窗口").font(.system(size: 12)).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!model.trusted).help(mode.name)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("mode.preview.\(mode.id.uuidString)")
+            Menu {
+                Button("删除工作模式", role: .destructive) { model.deleteMode(mode) }
+            } label: { Image(systemName: "ellipsis").accessibilityLabel("管理\(mode.name)") }
+                .menuStyle(.borderlessButton).frame(width: 20)
+        }.padding(10).background(selected ? Palette.accent.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private var capture: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("保存当前窗口").font(.system(size: 23, weight: .semibold))
+                    Text("选择要记住位置和大小的窗口。").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { model.refreshWindows() } label: { Label("刷新窗口", systemImage: "arrow.clockwise") }
+                    .disabled(!model.trusted)
+            }
+            if model.live.isEmpty {
+                EmptyState(symbol: "macwindow", title: "还没有可选窗口",
+                           detail: model.trusted ? "打开需要保存的应用，然后刷新窗口。" : "开启辅助功能后，再刷新窗口。")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(model.live) { window in
+                        Toggle(isOn: Binding(get: { model.selectedWindows.contains(window.id) }, set: {
+                            if $0 { model.selectedWindows.insert(window.id) } else { model.selectedWindows.remove(window.id) }
+                        })) {
+                            WindowLabel(window: window)
+                        }.toggleStyle(.checkbox).padding(.vertical, 4)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
+            HStack(spacing: 12) {
+                Text("已选 \(model.selectedWindows.count) 项").font(.system(size: 12)).foregroundStyle(.secondary)
+                TextField("工作模式名称", text: $model.modeName).textFieldStyle(.roundedBorder).onSubmit { model.saveMode() }
+                Button("保存模式", action: model.saveMode).disabled(model.selectedWindows.isEmpty || !model.trusted)
+            }
+        }.padding(24)
+    }
+
+    private var result: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("恢复结果").font(.system(size: 23, weight: .semibold))
+            ScrollView {
+                OperationResults(lines: model.modeResultLines)
+            }
+        }.padding(24)
+    }
+}
+
+private struct WorkRestoreView: View {
+    @ObservedObject var model: AppModel
+    let preview: WorkRestorePreview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(preview.layout.name).font(.system(size: 23, weight: .semibold)).lineLimit(1)
+                    Text("恢复预览").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { model.previewMode(preview.layout) } label: { Label("更新预览", systemImage: "arrow.clockwise") }
+                    .disabled(!model.trusted)
+            }
+            HStack(spacing: 16) {
+                Label("将恢复 \(preview.selected.count) 项", systemImage: "checkmark.circle")
+                    .foregroundStyle(Palette.accent)
+                Text("跳过 \(preview.skipCount) 项")
+                if preview.uncheckedCount > 0 { Text("未选 \(preview.uncheckedCount) 项") }
+            }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                .background(Palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityIdentifier("mode.summary")
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(preview.plan.steps.indices, id: \.self) { index in
+                        let slot = preview.layout.windows[index]
+                        HStack(spacing: 12) {
+                            switch preview.plan.steps[index] {
+                            case .move(_, _, let title, let display, let rect):
+                                Toggle(isOn: Binding(get: { model.modePreview?.selected.contains(index) ?? false }, set: {
+                                    model.modePreview?.setSelected(index, $0)
+                                })) {
+                                    windowDetail(slot, title: title, detail: "\(display) · \(Int(rect.width.rounded())) × \(Int(rect.height.rounded())) pt")
+                                }.toggleStyle(.checkbox).accessibilityIdentifier("mode.window.\(index)")
+                                Spacer(minLength: 4)
+                                if let area = preview.plan.targetAreas[slot.displayUUID] {
+                                    ModePlacementThumbnail(area: area, target: rect)
+                                        .opacity(preview.selected.contains(index) ? 1 : 0.45)
                                 }
-                                Spacer()
-                                Button("预览恢复") { model.previewMode(mode) }.disabled(!model.trusted)
-                                Menu { Button("删除工作模式") { model.deleteMode(mode) } } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 20)
-                            }.padding(14).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Divider()
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Text("保存当前窗口").font(.system(size: 13, weight: .semibold))
-                            Spacer()
-                            Text("已选 \(model.selectedWindows.count)").font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
-                        if model.live.isEmpty { EmptyState(symbol: "macwindow", title: "还没有可选窗口", detail: model.trusted ? "打开需要保存的应用，然后刷新窗口。" : "开启辅助功能后，再刷新窗口。") }
-                        ForEach(model.live) { window in
-                            Toggle(isOn: Binding(get: { model.selectedWindows.contains(window.id) }, set: {
-                                if $0 { model.selectedWindows.insert(window.id) } else { model.selectedWindows.remove(window.id) }
-                            })) {
-                                WindowLabel(window: window)
-                            }.toggleStyle(.checkbox).padding(.vertical, 4)
-                        }
-                        HStack {
-                            TextField("例如：写作、开发、查资料", text: $model.modeName).textFieldStyle(.roundedBorder).onSubmit { model.saveMode() }
-                            Button("保存") { model.saveMode() }.disabled(model.selectedWindows.isEmpty || !model.trusted)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.fixedSize(horizontal: false, vertical: true)
-                if model.modePlan != nil { PlanPreview(model: model, isMode: true) }
-                OperationResults(model: model)
-                if model.canUndoEdit { Button("撤销最近的编辑") { model.undoEdit() }.font(.system(size: 12)) }
-            }.padding(30)
+                            case .skip(let reason):
+                                Image(systemName: "minus.circle").foregroundStyle(.secondary).accessibilityHidden(true)
+                                windowDetail(slot, title: slot.title, detail: skipDetail(reason, display: slot.displayName))
+                                Spacer(minLength: 4)
+                            }
+                        }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                }
+            }
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func windowDetail(_ slot: WorkSlot, title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.isEmpty ? slot.appName : "\(slot.appName) · \(title)")
+                .font(.system(size: 13, weight: .semibold)).lineLimit(1).help(title)
+            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func skipDetail(_ reason: WorkSkip, display: String) -> String {
+        switch reason {
+        case .displayMissing: return "\(display) · 屏幕未连接"
+        case .noAvailableWindow: return "\(display) · 当前无可用窗口"
+        case .alreadyPlaced: return "\(display) · 位置和尺寸已一致"
+        default: return reason.text(en: false)
+        }
+    }
+}
+
+private struct ModePlacementThumbnail: View {
+    let area: CGRect
+    let target: CGRect
+
+    var body: some View {
+        GeometryReader { geometry in
+            let scale = min(geometry.size.width / max(area.width, 1), geometry.size.height / max(area.height, 1))
+            let width = area.width * scale, height = area.height * scale
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 3).fill(Palette.canvas).overlay {
+                    RoundedRectangle(cornerRadius: 3).strokeBorder(Palette.border)
+                }
+                RoundedRectangle(cornerRadius: 2).fill(Palette.accent.opacity(0.5))
+                    .frame(width: target.width * scale, height: target.height * scale)
+                    .offset(x: (target.minX - area.minX) * scale, y: (target.minY - area.minY) * scale)
+            }.frame(width: width, height: height).clipped()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(width: 68, height: 36).accessibilityHidden(true)
     }
 }
 
@@ -122,8 +256,8 @@ struct RulesView: View {
                     Spacer()
                     Button("预览窗口归位") { model.previewRules() }.disabled(model.rules.isEmpty || !model.trusted)
                 }
-                if model.rulePlan != nil { PlanPreview(model: model, isMode: false) }
-                OperationResults(model: model)
+                if model.rulePlan != nil { RulePlanPreview(model: model) }
+                OperationResults(lines: model.resultLines)
             }.padding(30)
         }.onChange(of: model.names.count) { count in zone = min(zone, max(0, count - 1)) }
     }
@@ -152,34 +286,37 @@ struct WindowLabel: View {
     }
 }
 
-struct PlanPreview: View {
+private struct RulePlanPreview: View {
     @ObservedObject var model: AppModel
-    let isMode: Bool
     var body: some View {
+        let steps = model.rulePlan ?? []
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("确认前，看一眼", systemImage: "rectangle.and.text.magnifyingglass").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Button("取消") { model.modePlan = nil; model.rulePlan = nil }
-                Button(isMode ? "恢复这些窗口" : "应用这些分区") { if isMode { model.confirmMode() } else { model.confirmRules() } }
+                Button("取消") { model.rulePlan = nil }
+                Button("应用这些分区", action: model.confirmRules)
                     .buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white)
-                    .disabled((isMode ? model.modePlan?.movable ?? 0 : model.rulePlan?.filter(\.isMove).count ?? 0) == 0)
+                    .disabled(!steps.contains(where: \.isMove))
             }
-            Text(isMode ? model.modePlan?.summary(en: false) ?? "" : AppZonePlanner.summary(model.rulePlan ?? [], en: false)).font(.system(size: 12)).foregroundStyle(.secondary)
-            ForEach(Array(model.previewLines.enumerated()), id: \.offset) { _, line in Text(line).font(.system(size: 12)).textSelection(.enabled) }
+            Text(AppZonePlanner.summary(steps, en: false)).font(.system(size: 12)).foregroundStyle(.secondary)
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                Text(AppZonePlanner.stepLine(step, en: false)).font(.system(size: 12)).textSelection(.enabled)
+            }
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
 struct OperationResults: View {
-    @ObservedObject var model: AppModel
+    let lines: [String]
     var body: some View {
-        if !model.resultLines.isEmpty {
+        if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("最近的结果").font(.system(size: 13, weight: .semibold))
-                ForEach(Array(model.resultLines.enumerated()), id: \.offset) { _, line in Text(line).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled) }
-            }
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

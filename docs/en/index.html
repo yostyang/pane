@@ -38,13 +38,13 @@
   <main id="main">
     <section class="hero" aria-labelledby="headline">
       <div class="wrap hero-inner">
-        <a class="version" href="https://github.com/yostyang/pane/releases/tag/v0.1.0"><span class="dot" aria-hidden="true"></span>Pane 0.1.0 Preview</a>
+        <a class="version" href="https://github.com/yostyang/pane/releases/tag/v0.3.0"><span class="dot" aria-hidden="true"></span>Pane 0.3.0 Preview</a>
         <h1 id="headline">Give every window<br><span class="gradient">a place</span></h1>
         <p class="intro">Set up zones for each display and snap windows into place with a keystroke or a drag. Save the layouts you use so you can pick up where you left off.</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.1.0/Pane-0.1.0.zip">
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.3.0/Pane-0.3.0.zip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
-            Download for macOS
+            Download 0.3.0 for macOS
           </a>
           <a class="button secondary" href="#video">Watch the video</a>
         </div>
@@ -81,16 +81,16 @@
         <article class="card featured">
           <div class="diagram" aria-hidden="true"><span></span><span></span><span></span></div>
           <h3>Set your own proportions</h3>
-          <p>Use two to four columns per display and split any column into two zones. Drag a divider to resize it, or type an exact percentage.</p>
+          <p>Keep a separate layout draft for each display. Drag dividers or enter exact percentages, then save. Your windows stay in place while you edit.</p>
         </article>
         <article class="card">
-          <div class="shortcut"><kbd>⌃⌥ Space</kbd><span aria-hidden="true">→</span><kbd>1</kbd></div>
+          <div class="shortcut"><kbd>⌘⌥ P</kbd><span aria-hidden="true">→</span><kbd>→</kbd><kbd>↵</kbd></div>
           <h3>Snap to a numbered zone</h3>
-          <p>Open the quick panel and press a zone number. You can also hold Shift while dragging a window, then drop it in the highlighted zone.</p>
+          <p>Press ⌘⌥P inside Pane to open the quick panel and see the selected window and display. Preview a zone with the arrow keys and press Return, or press its number to place the window directly.</p>
         </article>
         <article class="card">
           <h3>Save a workspace</h3>
-          <p>Save the positions of selected windows as a Work Mode. Preview the restore before moving anything, and undo it if you need to.</p>
+          <p>Preview where each window will go and choose which ones to restore. Pane explains any skipped windows and lets you undo the moves it made.</p>
         </article>
         <article class="card">
           <h3>Assign windows to zones</h3>
@@ -107,8 +107,8 @@
       <div class="gallery">
         <div class="gallery-controls" hidden>
           <div class="switcher" role="group" aria-label="Choose a screen">
-            <button type="button" data-page="layout-reference" data-caption="Layout editor: choose a display, drag dividers, or enter exact proportions." aria-pressed="true">Layout editor</button>
-            <button type="button" data-page="modes" data-caption="Work Modes: select open windows and save their positions and sizes." aria-pressed="false">Work Modes</button>
+            <button type="button" data-page="layout-reference" data-caption="Edit a layout and save or discard its draft independently on each display." aria-pressed="true">Layout editor</button>
+            <button type="button" data-page="modes-preview" data-caption="The restore preview shows each sample window's destination, selection, or reason for being skipped." aria-pressed="false">Work Modes</button>
             <button type="button" data-page="rules" data-caption="App zones: choose a window, display, and zone before previewing the move." aria-pressed="false">App zones</button>
           </div>
           <div class="switcher" role="group" aria-label="Choose an appearance">
@@ -118,9 +118,9 @@
         </div>
         <figure>
           <a id="shot-link" href="../screenshots/layout-reference-dark.png" aria-label="View full-size screenshot">
-            <img id="shot" src="../screenshots/layout-reference-dark.png" width="1080" height="760" alt="Layout editor: choose a display, drag dividers, or enter exact proportions." loading="lazy">
+            <img id="shot" src="../screenshots/layout-reference-dark.png" width="1080" height="760" alt="Edit a layout and save or discard its draft independently on each display." loading="lazy">
           </a>
-          <figcaption id="shot-caption" aria-live="polite">Layout editor: choose a display, drag dividers, or enter exact proportions.</figcaption>
+          <figcaption id="shot-caption" aria-live="polite">Edit a layout and save or discard its draft independently on each display.</figcaption>
         </figure>
       </div>
     </section>
@@ -135,11 +135,11 @@
             <li>Click the Accessibility setup button (<span lang="zh-CN">开启辅助功能</span>) and grant access to Pane (<span lang="zh-CN">分寸</span>) in System Settings.</li>
             <li>Choose a layout and a window, then place the window in a zone.</li>
           </ol>
-          <p class="notice">Version 0.1.0 is a preview and has not been notarized by Apple. End-to-end testing of window sizing, global shortcuts, Shift drag, and Work Mode restore is still pending. <a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md">Read the validation notes (Chinese)</a></p>
+          <p class="notice">Version 0.3.0 is a preview and has not been notarized by Apple. The global shortcut, window placement, and Work Mode restore still need end-to-end testing. <a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md#030">Read the validation notes (Chinese)</a></p>
         </div>
         <div class="install-action">
-          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.1.0/Pane-0.1.0.zip">Download 0.1.0 Preview</a>
-          <a class="release-link" href="https://github.com/yostyang/pane/releases/tag/v0.1.0">Release notes and SHA-256</a>
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.3.0/Pane-0.3.0.zip">Download 0.3.0 Preview</a>
+          <a class="release-link" href="https://github.com/yostyang/pane/releases/tag/v0.3.0">Release notes and SHA-256</a>
         </div>
       </div>
     </section>

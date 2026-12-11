@@ -25,6 +25,7 @@ struct LiveWindow: Equatable, Identifiable {
     var title: String
     var frame: CGRect   // AX 坐标：主屏左上原点、y 向下
     var displayUUID: String
+    var canMove = true
     static func key(bundleID: String, appName: String) -> String {
         let b = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !b.isEmpty { return b }
@@ -86,7 +87,7 @@ enum WorkSaveError: Error, Equatable {
 }
 
 enum WorkSkip: Equatable {
-    case appNotRunning(app: String, title: String)
+    case noAvailableWindow(app: String, title: String)
     case windowNotFound(app: String, title: String)
     case ambiguousWindow(app: String, title: String, emptyTitle: Bool)
     case alreadyClaimed(app: String, title: String)
@@ -94,13 +95,16 @@ enum WorkSkip: Equatable {
     case frameDoesNotFit(app: String, title: String, display: String, saved: String, now: String)
     case notMovable(app: String, title: String)
     case windowClosed(app: String, title: String)
+    case alreadyPlaced(app: String, title: String)
+    case partiallyMoved(app: String, title: String)
+    case undoIncomplete(app: String, title: String)
 
     func text(en: Bool) -> String {
         switch self {
-        case .appNotRunning(let app, _):
+        case .noAvailableWindow(let app, _):
             return en
-                ? "\(app) is not running, so this item was skipped. It will not be launched."
-                : "「\(app)」没有在运行，这一项跳过。不会为了恢复去启动它。"
+                ? "No open window from \(app) is available."
+                : "找不到「\(app)」当前可用的窗口。"
         case .windowNotFound(let app, let title):
             let quoted = title.isEmpty ? (en ? "the saved window" : "当时的窗口") : (en ? "the window “\(title)”" : "窗口「\(title)」")
             return en
@@ -136,12 +140,20 @@ enum WorkSkip: Equatable {
             return en
                 ? "\(app)'s window has closed, so it cannot be moved or undone."
                 : "「\(app)」原来的窗口已经关闭，无法移动或撤销。"
+        case .alreadyPlaced(let app, _):
+            return en ? "\(app)'s window is already at its saved position and size." : "「\(app)」的窗口已在保存的位置，大小一致。"
+        case .partiallyMoved(let app, let title):
+            let name = title.isEmpty ? app : "\(app) · \(title)"
+            return en ? "\(name) moved but did not reach its saved position. You can undo the move." : "\(name) · 已移动，未到保存的位置，可撤销。"
+        case .undoIncomplete(let app, let title):
+            let name = title.isEmpty ? app : "\(app) · \(title)"
+            return en ? "\(name) did not fully return to its previous position and size." : "\(name) · 未能完整恢复到移动前的位置和大小。"
         }
     }
 
     /// 自检用：每种原因一条，中英都必须有字且不相同
     static var samples: [WorkSkip] {
-        [.appNotRunning(app: "微信", title: ""),
+        [.noAvailableWindow(app: "微信", title: ""),
          .windowNotFound(app: "Safari", title: "Inbox"),
          .ambiguousWindow(app: "Chrome", title: "GitHub", emptyTitle: false),
          .ambiguousWindow(app: "访达", title: "", emptyTitle: true),
@@ -163,11 +175,28 @@ struct WorkPlan: Equatable {
     var layoutID: UUID
     var layoutName: String
     var steps: [WorkStep]
+    var targetPIDs: [UInt32: pid_t] = [:]
+    var targetAreas: [String: CGRect] = [:]
     var movable: Int { steps.filter(\.isMove).count }
     func summary(en: Bool) -> String {
         let skip = steps.count - movable
         if en { return "\(movable) window\(movable == 1 ? "" : "s") will move, \(skip) item\(skip == 1 ? "" : "s") will be skipped. Nothing moves until you confirm." }
         return "将移动 \(movable) 个窗口，跳过 \(skip) 项。确认后才会移动。"
+    }
+}
+
+struct WorkRestorePreview {
+    let layout: WorkLayout
+    var plan: WorkPlan
+    var excluded = Set<Int>()
+
+    var selected: Set<Int> { Set(plan.steps.indices.filter { plan.steps[$0].isMove && !excluded.contains($0) }) }
+    var skipCount: Int { plan.steps.count - plan.movable }
+    var uncheckedCount: Int { plan.movable - selected.count }
+
+    mutating func setSelected(_ index: Int, _ isSelected: Bool) {
+        guard plan.steps.indices.contains(index), plan.steps[index].isMove else { return }
+        if isSelected { excluded.remove(index) } else { excluded.insert(index) }
     }
 }
 
@@ -209,6 +238,8 @@ enum WorkPlanner {
         let ax = displays.map { ($0, axVisible($0, primaryHeight: primaryHeight)) }
         var used: Set<UInt32> = []
         var steps: [WorkStep] = []
+        var targetPIDs: [UInt32: pid_t] = [:]
+        var targetAreas: [String: CGRect] = [:]
         for slot in layout.windows {
             guard let disp = ax.first(where: { $0.0.uuid == slot.displayUUID }) else {
                 steps.append(.skip(.displayMissing(app: slot.appName, title: slot.title, display: slot.displayName)))
@@ -225,16 +256,18 @@ enum WorkPlanner {
             }
             let same = live.filter { $0.appKey == slot.appKey }
             if same.isEmpty {
-                steps.append(.skip(.appNotRunning(app: slot.appName, title: slot.title)))
+                steps.append(.skip(.noAvailableWindow(app: slot.appName, title: slot.title)))
                 continue
             }
             let pool = same.filter { !used.contains($0.id) }
             let matches: [LiveWindow]
             if slot.title.isEmpty {
-                if pool.count != 1 {
-                    steps.append(.skip(pool.isEmpty && !same.isEmpty
-                        ? .alreadyClaimed(app: slot.appName, title: "")
-                        : .ambiguousWindow(app: slot.appName, title: "", emptyTitle: true)))
+                guard same.count == 1 else {
+                    steps.append(.skip(.ambiguousWindow(app: slot.appName, title: "", emptyTitle: true)))
+                    continue
+                }
+                guard !pool.isEmpty else {
+                    steps.append(.skip(.alreadyClaimed(app: slot.appName, title: "")))
                     continue
                 }
                 matches = pool
@@ -253,9 +286,19 @@ enum WorkPlanner {
             }
             let hit = matches[0]
             used.insert(hit.id)
-            steps.append(.move(windowID: hit.id, app: slot.appName, title: slot.title, display: disp.0.name, rect: dest))
+            if SplitLayout.classify(target: dest, actual: hit.frame) == .ok {
+                steps.append(.skip(.alreadyPlaced(app: slot.appName, title: slot.title)))
+                continue
+            }
+            guard hit.canMove else {
+                steps.append(.skip(.notMovable(app: slot.appName, title: slot.title)))
+                continue
+            }
+            targetPIDs[hit.id] = hit.pid
+            targetAreas[slot.displayUUID] = visible
+            steps.append(.move(windowID: hit.id, app: slot.appName, title: hit.title, display: disp.0.name, rect: dest))
         }
-        return WorkPlan(layoutID: layout.id, layoutName: layout.name, steps: steps)
+        return WorkPlan(layoutID: layout.id, layoutName: layout.name, steps: steps, targetPIDs: targetPIDs, targetAreas: targetAreas)
     }
 }
 
@@ -301,22 +344,26 @@ struct WorkOutcome: Equatable {
 
 enum WorkApply {
     /// 按已经生成的计划移动。计划本身不移动；调用方必须先把预览给用户看过。
-    static func apply(plan: WorkPlan, mover: WorkWindowMoving) -> WorkOutcome {
+    static func apply(plan: WorkPlan, including selected: Set<Int>? = nil, mover: WorkWindowMoving) -> WorkOutcome {
         var moved: [WorkMoved] = []
         var skipped: [WorkSkip] = []
         var undo: [WorkUndoItem] = []
-        for step in plan.steps {
+        for (index, step) in plan.steps.enumerated() {
             switch step {
             case .skip(let s): skipped.append(s)
             case .move(let id, let app, let title, _, let rect):
+                guard selected?.contains(index) != false else { continue }
                 guard let before = mover.currentFrame(id: id) else { skipped.append(.windowClosed(app: app, title: title)); continue }
+                guard SplitLayout.classify(target: rect, actual: before) != .ok else {
+                    skipped.append(.alreadyPlaced(app: app, title: title)); continue
+                }
                 guard let after = mover.move(id: id, to: rect) else { skipped.append(.notMovable(app: app, title: title)); continue }
                 let kind = SplitLayout.classify(target: rect, actual: after)
+                if after != before { undo.append(WorkUndoItem(id: id, frame: before, app: app, title: title)) }
                 if kind == .notMovable {
-                    if after != before { undo.append(WorkUndoItem(id: id, frame: before, app: app, title: title)) }
-                    skipped.append(.notMovable(app: app, title: title)); continue
+                    skipped.append(after == before ? .notMovable(app: app, title: title) : .partiallyMoved(app: app, title: title))
+                    continue
                 }
-                undo.append(WorkUndoItem(id: id, frame: before, app: app, title: title))
                 moved.append(WorkMoved(id: id, app: app, title: title, from: before, to: after, limited: kind == .sizeLimited))
             }
         }
@@ -328,11 +375,11 @@ enum WorkApply {
         var skipped: [WorkSkip] = []
         for item in items {
             guard mover.currentFrame(id: item.id) != nil else { skipped.append(.windowClosed(app: item.app, title: item.title)); continue }
-            guard let after = mover.move(id: item.id, to: item.frame) else { skipped.append(.notMovable(app: item.app, title: item.title)); continue }
+            guard let after = mover.move(id: item.id, to: item.frame) else { skipped.append(.undoIncomplete(app: item.app, title: item.title)); continue }
             if SplitLayout.classify(target: item.frame, actual: after) != .ok {
-                skipped.append(.notMovable(app: item.app, title: item.title)); continue
+                skipped.append(.undoIncomplete(app: item.app, title: item.title)); continue
             }
-            restored.append(item.app)
+            restored.append(item.title.isEmpty ? item.app : "\(item.app) · \(item.title)")
         }
         return (restored, skipped)
     }
@@ -403,7 +450,8 @@ final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRa
             let key = LiveWindow.key(bundleID: app?.bundleIdentifier ?? "", appName: name)
             guard !key.isEmpty else { continue }
             let display = SplitController.shared.display(for: frame)?.uuid ?? ""
-            out.append(LiveWindow(id: id, pid: pid, appKey: key, appName: name.isEmpty ? key : name, title: title, frame: frame, displayUUID: display))
+            out.append(LiveWindow(id: id, pid: pid, appKey: key, appName: name.isEmpty ? key : name, title: title, frame: frame,
+                                  displayUUID: display, canMove: handles[id] != nil))
         }
         ax = handles
         return out

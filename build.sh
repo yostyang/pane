@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
+VERSION=$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)
+ARCHIVE="Pane-$VERSION.zip"
 mkdir -p .build/ModuleCache build
 SOURCES=(Sources/Pane/*.swift)
 SWIFT_FLAGS=(-O -parse-as-library -swift-version 5)
@@ -39,8 +41,8 @@ SIGNING_ARGS=(--force --sign "${SIGNING_IDENTITY:--}" --identifier com.yost.pane
 if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then SIGNING_ARGS+=(--keychain "$SIGNING_KEYCHAIN"); fi
 codesign "${SIGNING_ARGS[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
-ditto -c -k --keepParent --norsrc "$APP" build/Pane-0.1.0.zip
+ditto -c -k --keepParent --norsrc "$APP" "build/$ARCHIVE"
 rm -rf build/分寸.app
 ditto --noextattr "$APP" build/分寸.app
-(cd build && shasum -a 256 Pane-0.1.0.zip > Pane-0.1.0.zip.sha256)
+(cd build && shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256")
 printf 'Built %s (%s)\n' "$ROOT/build/分寸.app" "${ARCHS[*]}"

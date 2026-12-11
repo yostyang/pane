@@ -30,6 +30,7 @@ struct WorkspaceView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var controller: SplitController
     @State private var importAlert = false
+    @State private var detailsExpanded = false
 
     init(model: AppModel) { self.model = model; self.controller = model.controller }
 
@@ -58,12 +59,12 @@ struct WorkspaceView: View {
             case .settings: settings
             }
             Divider()
-            footer
+            if model.tab == .modes { modeFooter } else { footer }
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(Palette.accent)
         .frame(minWidth: 920, minHeight: 660)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshTarget() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshTarget(capture: true) }
         .alert("导入 Mac一键优化的分屏设置？", isPresented: $importAlert) {
             Button("取消", role: .cancel) {}
             Button("导入设置") { model.importOptimizer() }
@@ -95,6 +96,10 @@ struct WorkspaceView: View {
                                 Text("\(Int(display.visible.width)) × \(Int(display.visible.height)) pt").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
+                            if model.drafts[display.uuid] != nil {
+                                Circle().fill(Palette.accent).frame(width: 5, height: 5)
+                                    .accessibilityLabel("有未保存的草稿")
+                            }
                             if model.displayID == display.uuid { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)) }
                         }.foregroundStyle(model.displayID == display.uuid ? Palette.accent : .primary)
                             .padding(10).background(model.displayID == display.uuid ? Palette.accent.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
@@ -104,6 +109,7 @@ struct WorkspaceView: View {
                 sectionLabel("从一个布局开始").padding(.bottom, 9)
                 ForEach(LayoutPreset.all) { preset in
                     Button { model.preset(preset) } label: {
+                        let selected = model.editingLayout.columns == preset.columns && model.editingLayout.rows == preset.rows
                         HStack(spacing: 11) {
                             LayoutThumbnail(columns: preset.columns, rows: preset.rows).frame(width: 48, height: 31)
                             VStack(alignment: .leading, spacing: 4) {
@@ -111,7 +117,8 @@ struct WorkspaceView: View {
                                 Text(preset.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
                             }
                             Spacer(minLength: 0)
-                        }.padding(.vertical, 9).contentShape(Rectangle())
+                            if selected { Image(systemName: "checkmark").font(.system(size: 11)).foregroundStyle(Palette.accent) }
+                        }.padding(8).background(selected ? Palette.accent.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain).accessibilityIdentifier("preset.\(preset.id)")
                 }
                 Text("只调整布局时，窗口保持原位。").font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 24)
@@ -120,26 +127,35 @@ struct WorkspaceView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("每个窗口，各就其位。").font(.system(size: 23, weight: .semibold))
-                            Text("选择分区，放入当前窗口；拖动分隔线，调整你的布局。").font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text("\(model.names.count) 个分区").font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .padding(.horizontal, 10).padding(.vertical, 6).background(.quaternary, in: Capsule())
-                    }
                     if let display = model.display {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(display.name).font(.system(size: 23, weight: .semibold))
+                                Text("\(Int(display.visible.width)) × \(Int(display.visible.height)) pt · \(model.editingLayout.names.count) 个分区")
+                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(model.hasDraft ? "未保存" : "已保存").font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Palette.accent.opacity(model.hasDraft ? 0.16 : 0.06), in: Capsule())
+                                .accessibilityIdentifier("layout.saveStatus")
+                        }
                         ScreenCanvas(model: model)
+                            .id(display.uuid)
                             .frame(height: min(260, max(175, 560 * display.visible.height / max(display.visible.width, 1))))
                         HStack {
-                            Label(model.names[safe: model.selectedZone] ?? "请选择分区", systemImage: "rectangle.inset.filled")
+                            Label(model.editingLayout.names[safe: model.selectedZone] ?? "请选择分区", systemImage: "rectangle.inset.filled")
                                 .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.accent)
                             Spacer()
                             Text("分隔线：方向键每次 5% · ⇧ 精调 1%").font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                         Divider()
-                        ratioEditor
+                        DisclosureGroup(isExpanded: $detailsExpanded) {
+                            ratioEditor.padding(.top, 12).id(display.uuid)
+                        } label: {
+                            Text("精确比例、栏数和间距").font(.system(size: 13, weight: .semibold))
+                        }
+                        .accessibilityIdentifier("layout.details")
                     } else {
                         EmptyState(symbol: "display", title: "没有检测到显示器", detail: "连接显示器后，布局会出现在这里。")
                     }
@@ -153,23 +169,23 @@ struct WorkspaceView: View {
             HStack {
                 Text("微调布局").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button { model.updateColumns(SplitCustom.removeColumn(model.columns)) } label: { Image(systemName: "minus") }
-                    .disabled(model.columns.count <= 2).help("减少一栏")
-                Text("\(model.columns.count) 栏").font(.system(size: 12)).monospacedDigit()
-                Button { model.updateColumns(SplitCustom.addColumn(model.columns)) } label: { Image(systemName: "plus") }
-                    .disabled(model.columns.count >= 4).help("增加一栏")
-                Button("重置") { model.prefs.resetCustom(model.displayID); model.changed() }.padding(.leading, 12)
+                Button { model.updateColumns(SplitCustom.removeColumn(model.editingLayout.columns)) } label: { Image(systemName: "minus") }
+                    .disabled(model.editingLayout.columns.count <= 2).help("减少一栏")
+                Text("\(model.editingLayout.columns.count) 栏").font(.system(size: 12)).monospacedDigit()
+                Button { model.updateColumns(SplitCustom.addColumn(model.editingLayout.columns)) } label: { Image(systemName: "plus") }
+                    .disabled(model.editingLayout.columns.count >= 4).help("增加一栏")
+                Button("重置", action: model.resetLayout).padding(.leading, 12)
             }
             HStack(alignment: .top, spacing: 18) {
-                ForEach(model.columns.indices, id: \.self) { i in
-                    ColumnInspector(model: model, column: i)
-                    if i < model.columns.count - 1 { Divider() }
+                ForEach(model.editingLayout.columns.indices, id: \.self) { i in
+                    ColumnInspector(model: model, column: i, displayID: model.displayID)
+                    if i < model.editingLayout.columns.count - 1 { Divider() }
                 }
             }.fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                Text("窗口间距").font(.system(size: 12))
-                Slider(value: Binding(get: { Double(model.prefs.gap) }, set: { model.updateGap(Int($0)) }), in: 0...24, step: 2).frame(maxWidth: 180)
-                Text("\(Int(model.prefs.gap)) pt").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+                Text("此屏窗口间距").font(.system(size: 12))
+                Slider(value: Binding(get: { Double(model.editingLayout.gap) }, set: { model.updateGap(Int($0)) }), in: 0...24, step: 1).frame(maxWidth: 180)
+                Text("\(model.editingLayout.gap) pt").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
                 Spacer()
                 Toggle("⇧ 拖动分屏", isOn: Binding(get: { model.dragEnabled }, set: model.setDrag)).toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
             }.padding(.top, 2)
@@ -182,30 +198,61 @@ struct WorkspaceView: View {
                 HStack(spacing: 5) {
                     Circle().fill(model.trusted ? Palette.accent : Color.secondary).frame(width: 5, height: 5)
                     Text("当前窗口 · \(model.targetName)").font(.system(size: 12, weight: .medium))
+                    if let title = model.targetTitle {
+                        Text(title).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
-                Text(model.shownNotice).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                Text(model.tab == .layout && model.hasDraft ? "先保存布局，窗口位置不会改变。" : model.shownNotice)
+                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
             }
             Spacer(minLength: 12)
             Button { model.undoMove() } label: { Label("撤销移动", systemImage: "arrow.uturn.backward") }
                 .disabled(!model.canUndo || !model.trusted).keyboardShortcut("z", modifiers: [.command, .option])
-            Button(action: primaryAction) { Text(primaryTitle).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 3) }
-                .buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).disabled(primaryDisabled)
-                .accessibilityIdentifier("window.place")
+            if model.tab == .layout && model.hasDraft {
+                Button("放弃草稿", action: model.discardLayout).accessibilityIdentifier("layout.discard")
+                Button("保存布局", action: model.saveLayout)
+                    .buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white)
+                    .accessibilityIdentifier("layout.save")
+            } else {
+                Button(action: primaryAction) { Text(primaryTitle).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 3) }
+                    .buttonStyle(.borderedProminent).tint(Palette.button).foregroundStyle(.white).disabled(primaryDisabled)
+                    .accessibilityIdentifier("window.place")
+            }
         }.padding(.horizontal, 24).padding(.vertical, 15).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var modeFooter: some View {
+        HStack(spacing: 12) {
+            Text(model.notice.isEmpty && model.modePreview != nil ? "确认前，窗口保持原位。" : model.notice)
+                .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+            Spacer(minLength: 8)
+            if model.canUndoMode {
+                Button { model.undoMove() } label: { Label("撤销恢复", systemImage: "arrow.uturn.backward") }
+                    .disabled(!model.trusted).keyboardShortcut("z", modifiers: [.command, .option])
+                    .accessibilityIdentifier("mode.undo")
+            }
+            if let preview = model.modePreview {
+                Button("取消预览", action: model.cancelModePreview)
+                Button(preview.selected.isEmpty ? "确认恢复" : "恢复 \(preview.selected.count) 个窗口", action: model.confirmMode)
+                    .buttonStyle(.borderedProminent).tint(Palette.button)
+                    .foregroundStyle(model.trusted && !preview.selected.isEmpty ? Color.white : Color.secondary)
+                    .disabled(!model.trusted || preview.selected.isEmpty).accessibilityIdentifier("mode.confirm")
+            }
+        }.padding(.horizontal, 24).padding(.vertical, 15).frame(minHeight: 54)
     }
 
     private var primaryTitle: String {
         switch model.tab {
         case .layout: return "放到选中分区"
-        case .modes: return model.modePlan == nil ? "刷新窗口" : "恢复这些窗口"
+        case .modes: return "刷新窗口"
         case .rules: return model.rulePlan == nil ? "预览窗口归位" : "应用这些分区"
         case .settings: return "回到分区"
         }
     }
     private var primaryDisabled: Bool {
         switch model.tab {
-        case .layout: return !model.trusted || model.display == nil || model.target == nil
-        case .modes: return !model.trusted || (model.modePlan.map { $0.movable == 0 } ?? false)
+        case .layout: return !model.canPlace
+        case .modes: return !model.trusted
         case .rules: return !model.trusted || model.rules.isEmpty || (model.rulePlan.map { !$0.contains(where: \.isMove) } ?? false)
         case .settings: return false
         }
@@ -213,7 +260,7 @@ struct WorkspaceView: View {
     private func primaryAction() {
         switch model.tab {
         case .layout: model.place()
-        case .modes: if model.modePlan == nil { model.refreshWindows() } else { model.confirmMode() }
+        case .modes: model.refreshWindows()
         case .rules: if model.rulePlan == nil { model.previewRules() } else { model.confirmRules() }
         case .settings: model.tab = .layout
         }
@@ -223,7 +270,7 @@ struct WorkspaceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 Text("按你的习惯工作").font(.system(size: 23, weight: .semibold))
-                settingsRow("键盘唤起", detail: "唤出分区面板，再按 1–8 放置窗口；Esc 关闭。") {
+                settingsRow("键盘唤起", detail: "方向键预览，Return 放置，数字键直接放置，Esc 关闭。") {
                     Picker("快捷键", selection: Binding(get: { HotkeyChoice(rawValue: model.defaults.string(forKey: "hotkey") ?? "controlOptionSpace") ?? .controlOptionSpace }, set: {
                         model.defaults.set($0.rawValue, forKey: "hotkey"); NotificationCenter.default.post(name: .paneHotkeyChanged, object: nil); model.objectWillChange.send()
                     })) { ForEach(HotkeyChoice.allCases) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 170)
@@ -246,7 +293,7 @@ struct WorkspaceView: View {
                 HStack(spacing: 12) {
                     AppMark(size: 34)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("分寸 0.1.0").font(.system(size: 13, weight: .semibold))
+                        Text("分寸 \(PaneApp.version)").font(.system(size: 13, weight: .semibold))
                         Text("macOS 原生窗口工具 · 所有设置保存在本机").font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                 }

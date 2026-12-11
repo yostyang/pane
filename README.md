@@ -2,17 +2,17 @@
 
 原生 macOS 分屏工具。选一个区域，放入当前窗口；拖动分隔线，调整桌面布局。
 
-[产品页面](https://yostyang.github.io/pane/) · [English](https://yostyang.github.io/pane/en/) · [下载预览版](https://github.com/yostyang/pane/releases/tag/v0.1.0)
+[产品页面](https://yostyang.github.io/pane/) · [English](https://yostyang.github.io/pane/en/) · [下载预览版](https://github.com/yostyang/pane/releases/tag/v0.3.0)
 
 从 [Mac一键优化 2.19.4](https://github.com/yostyang/mac-optimizer/tree/a4e7fbb660bee52ae6aef73a97cfe5973f21e946) 的分屏能力提取并重新设计。macOS 13+，支持 Apple 芯片与 Intel；没有第三方依赖。
 
 ## 下载与使用
 
-从 [GitHub Releases](https://github.com/yostyang/pane/releases) 下载 `Pane-0.1.0.zip` 并解压。0.1.0 是预览版，应用包使用临时签名，尚未公证。查看[实测记录](docs/VALIDATION.md)了解当前状态。
+从 [GitHub Releases](https://github.com/yostyang/pane/releases/tag/v0.3.0) 下载 `Pane-0.3.0.zip` 并解压。0.3.0 是预览版，应用包使用临时签名，尚未公证。查看[实测记录](docs/VALIDATION.md#030)了解当前状态。
 
 1. 打开 `分寸.app`。首次移动窗口前，点击“开启辅助功能”，在系统设置中允许“分寸”，回到应用点“重新检查”。
-2. 在“分区”页选择显示器和布局。拖动竖线改变栏宽，拖动横线改变上下比例；分隔线聚焦后用方向键每次调整 5%，按住 Shift 调整 1%。数字输入后按 Return 确认。拖动时按 Option 可按 1% 调整。
-3. 点选要整理的应用，再按 `⌃⌥ Space`，按 `1–8` 将该窗口放入对应区域。菜单栏图标也可打开面板。Esc 关闭面板。
+2. 在“分区”页选择显示器和布局。拖动分隔线、按方向键或输入数字来调整比例，再点「保存布局」。按住 Shift 加方向键可按 1% 微调，拖动时按住 Option 也可微调。
+3. 点选要整理的应用，再用菜单栏图标打开快捷面板。分寸内可按 `⌘⌥P` 打开。预览后按 Return，或按 `1–8` 直接归位。Esc 关闭面板。
 4. 在主界面选择区域后点“放到选中分区”，可移到指定显示器。“撤销移动”恢复刚才操作；主界面快捷键是 `⌘⌥Z`。
 5. 开启“⇧ 拖动分屏”后，按 Shift 拖动窗口标题栏，在高亮区松手。
 
@@ -32,7 +32,9 @@
 open build/分寸.app
 ```
 
-默认打包通用版应用和 `build/Pane-0.1.0.zip`。`HOST_ONLY=1 ./build.sh` 仅构建当前架构。默认本地临时签名；设置 `SIGNING_IDENTITY` 可使用本机可用的签名证书。本仓库脚本不自动申请证书或公证。
+默认打包通用版应用和 `build/Pane-<版本>.zip`。`HOST_ONLY=1 ./build.sh` 仅构建当前架构。默认使用本地临时签名。设置 `SIGNING_IDENTITY` 可使用本机可用的签名证书。
+
+在「工作模式」点选一个已保存的模式，会列出每扇窗口的目标屏幕、尺寸和跳过原因。取消勾选可排除个别窗口。确认时若窗口或屏幕有变化，分寸会更新预览并等你再次确认。恢复结果旁可撤销这次移动。
 
 ```sh
 # 界面启动检查，不监听全局事件，不请求辅助功能

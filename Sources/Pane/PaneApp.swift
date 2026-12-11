@@ -4,13 +4,14 @@ import ApplicationServices
 
 @main enum PaneApp {
     static var delegate: AppDelegate?
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版" }
     static func main() {
         let app = NSApplication.shared
         if CommandLine.arguments.contains("--status") {
             let screens = SystemScreens()
             let prefs = SplitPrefs(PanePreferences.defaults)
             let values: [String: Any] = [
-                "version": "0.1.0", "accessibilityTrusted": AXIsProcessTrusted(),
+                "version": version, "accessibilityTrusted": AXIsProcessTrusted(),
                 "displays": screens.displays.map { ["id": $0.uuid, "name": $0.name, "zones": prefs.zones($0.uuid, in: $0.visible)?.count ?? 0] as [String: Any] }
             ]
             if let data = try? JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]), let text = String(data: data, encoding: .utf8) { print(text) }
@@ -25,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var model: AppModel!
     private var window: NSWindow?
     private var panel: KeyPanel?
+    private var quickSession: QuickPanelSession?
     private var statusItem: NSStatusItem?
     private var keyMonitor: Any?
     private var hotkeyObserver: NSObjectProtocol?
@@ -45,7 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             statusItem?.button?.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "分寸")
             statusItem?.button?.target = self; statusItem?.button?.action = #selector(togglePanel)
-            hotkey = GlobalHotkey(); hotkey?.perform = { [weak self] in self?.togglePanel() }; registerHotkey()
+            hotkey = GlobalHotkey()
+            hotkey?.perform = { [weak self] in self?.toggleQuickPanel(anchorToMenu: false) }
+            registerHotkey()
             hotkeyObserver = NotificationCenter.default.addObserver(forName: .paneHotkeyChanged, object: nil, queue: .main) { [weak self] _ in self?.registerHotkey() }
             model.onDragChange = { value in if value { DragZones.shared.start() } else { DragZones.shared.stop() } }
             if model.dragEnabled { DragZones.shared.start() }
@@ -86,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let windowItem = NSMenuItem(); menu.addItem(windowItem)
         let windows = NSMenu(title: "窗口"); windowItem.submenu = windows
         windows.addItem(withTitle: "编辑布局", action: #selector(openMain), keyEquivalent: "0")
+        let quick = windows.addItem(withTitle: "快捷归位…", action: #selector(openQuickPanel), keyEquivalent: "p")
+        quick.keyEquivalentModifierMask = [.command, .option]; quick.target = self
         windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         for item in app.items where item.action == #selector(settings) || item.action == #selector(about) { item.target = self }
         windows.items.first?.target = self
@@ -93,8 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openMain() { showMain() }
+    @objc private func openQuickPanel() { toggleQuickPanel(anchorToMenu: false) }
     @objc private func settings() { model.tab = .settings; showMain() }
-    @objc private func about() { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "分寸", .applicationVersion: "0.1.0"]) }
+    @objc private func about() { NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "分寸", .applicationVersion: PaneApp.version]) }
 
     private func showMain() {
         hidePanel()
@@ -109,41 +116,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
 
-    @objc private func togglePanel() {
+    @objc private func togglePanel() { toggleQuickPanel(anchorToMenu: true) }
+
+    private func toggleQuickPanel(anchorToMenu: Bool) {
         if panel?.isVisible == true { hidePanel(); return }
-        model.refreshTarget(capture: true)
         model.refreshDisplays()
-        if let target = model.target, let rect = SplitController.frontWindowFrame(pid: target.pid), let display = model.controller.display(for: rect) { model.displayID = display.uuid }
-        let view = NSHostingView(rootView: QuickPanelView(model: model, choose: { [weak self] index in
-            self?.hidePanel(); self?.model.place(index)
-        }, edit: { [weak self] in self?.showMain() }))
+        let session = QuickPanelSession(controller: model.controller, fallbackDisplayID: model.displayID,
+                                        pendingDisplays: Set(model.drafts.keys))
+        quickSession = session
+        let view = NSHostingView(rootView: QuickPanelView(model: model, session: session,
+            apply: { [weak self] index in self?.applyQuick(index) },
+            close: { [weak self] in self?.hidePanel() },
+            edit: { [weak self] in
+                guard let self else { return }
+                self.model.tab = .layout
+                if self.model.displays.contains(where: { $0.uuid == session.displayID }) {
+                    self.model.selectDisplay(session.displayID)
+                }
+                self.showMain()
+            }))
         let size = view.fittingSize
-        let p = panel ?? KeyPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
+        var style: NSWindow.StyleMask = [.titled, .fullSizeContentView]
+        // An in-app menu command already owns focus. Reserve nonactivating behavior for other apps.
+        if !NSApp.isActive { style.insert(.nonactivatingPanel) }
+        let p = KeyPanel(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
+        p.title = "快捷归位"
         p.titleVisibility = .hidden; p.titlebarAppearsTransparent = true; p.standardWindowButton(.closeButton)?.isHidden = true
         p.level = .floating; p.isReleasedWhenClosed = false; p.delegate = self
         p.collectionBehavior = [.moveToActiveSpace, .transient]; p.contentView = view
         let pointer = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        let menuButton = anchorToMenu ? statusItem?.button : nil
+        let buttonRect = menuButton.flatMap { button in button.window?.convertToScreen(button.convert(button.bounds, to: nil)) }
+        let screen = menuButton?.window?.screen ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? .zero
-        let buttonRect = statusItem?.button.flatMap { button in button.window?.convertToScreen(button.frame) }
         let top = buttonRect?.minY ?? (visible.midY + size.height / 2)
         let x = min(max(visible.minX + 12, (buttonRect?.midX ?? visible.midX) - size.width / 2), visible.maxX - size.width - 12)
         p.setFrame(NSRect(x: x, y: max(visible.minY + 12, min(visible.maxY, top) - size.height - 8), width: size.width, height: size.height), display: true)
         panel = p; p.makeKeyAndOrderFront(nil)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.panel else { return event }
-            if event.keyCode == 53 { self.hidePanel(); return nil }
-            if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-               let text = event.charactersIgnoringModifiers, let number = Int(text), (1...self.model.names.count).contains(number), self.model.trusted {
-                self.hidePanel(); self.model.place(number - 1); return nil
+            guard let self, event.window === self.panel, let session = self.quickSession,
+                  let key = QuickPanelKey(code: event.keyCode, characters: event.charactersIgnoringModifiers,
+                                          modifiers: event.modifierFlags, repeating: event.isARepeat) else { return event }
+            switch key {
+            case .cancel: self.hidePanel()
+            case .offset(let offset): session.step(offset)
+            case .apply: self.applyQuick(session.selection)
+            case .zone(let index): self.applyQuick(index)
             }
-            return event
+            return nil
+        }
+    }
+
+    private func applyQuick(_ index: Int) {
+        guard let outcome = quickSession?.apply(index) else { return }
+        model.notice = outcome.message
+        if outcome.reachedZone {
+            hidePanel()
+            SplitHUD.show(outcome.message)
         }
     }
 
     private func hidePanel() {
-        panel?.orderOut(nil)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
+        quickSession = nil
+        let closing = panel
+        panel = nil
+        closing?.orderOut(nil)
     }
     func windowDidResignKey(_ notification: Notification) { if (notification.object as? NSWindow) === panel { hidePanel() } }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showMain(); return true }
@@ -161,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func snapshot(directory: String) {
         let url = URL(fileURLWithPath: directory, isDirectory: true)
         do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) } catch { print(error); NSApp.terminate(nil); return }
-        let cases: [(WorkspaceTab, String)] = [(.layout, "layout"), (.modes, "modes"), (.rules, "rules"), (.settings, "settings"), (.layout, "layout-minimum"), (.layout, "layout-reference")]
+        let cases: [(WorkspaceTab, String)] = [(.layout, "layout"), (.modes, "modes"), (.modes, "modes-preview"), (.rules, "rules"), (.settings, "settings"), (.layout, "layout-minimum"), (.layout, "layout-reference")]
         func next(_ index: Int) {
             guard index < cases.count * 2 else {
                 model.defaults.removePersistentDomain(forName: "com.yost.pane.preview.\(getpid())")
@@ -173,6 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.window?.setContentSize(item.1 == "layout-minimum" ? NSSize(width: 920, height: 660) : NSSize(width: 1080, height: 760))
             if item.0 == .layout { self.model.preset(LayoutPreset.all[item.1 == "layout-reference" ? 3 : 2]) }
             self.model.notice = ""
+            self.model.modePreview = item.1 == "modes-preview" ? self.snapshotModePreview() : nil
+            self.model.modes = self.model.modePreview.map { [$0.layout] } ?? []
             window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             model.tab = item.0
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -190,14 +230,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         next(0)
     }
-}
 
-extension SplitController {
-    static func frontWindowFrame(pid: pid_t) -> CGRect? {
-        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
-        for window in info where (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && (window[kCGWindowLayer as String] as? Int) == 0 {
-            if let value = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: value as CFDictionary), frame.width > 40, frame.height > 40 { return frame }
+    private func snapshotModePreview() -> WorkRestorePreview? {
+        guard let display = model.displays.first else { return nil }
+        let height = model.controller.screens.primaryHeight
+        let area = WorkPlanner.axVisible(display, primaryHeight: height)
+        let samples = [("Writer", "产品文档", display.uuid, 0.05),
+                       ("Reader", "竞品资料", display.uuid, 0.53),
+                       ("Notes", "会议笔记", display.uuid, 0.05),
+                       ("Terminal", "开发日志", "preview-disconnected", 0.53)]
+        let slots = samples.map { app, title, uuid, x in
+            WorkSlot(appKey: app, appName: app, title: title, displayUUID: uuid,
+                     displayName: uuid == display.uuid ? display.name : "外接显示器",
+                     relX: area.width * x, relY: area.height * 0.08, width: area.width * 0.42, height: area.height * 0.7)
         }
-        return nil
+        let layout = WorkLayout(id: UUID(), name: "写作与查资料", savedAt: Date(), displays: [], windows: slots)
+        let live: [LiveWindow] = slots.prefix(2).enumerated().map { index, slot in
+            LiveWindow(id: UInt32(index + 1), pid: 0, appKey: slot.appKey, appName: slot.appName, title: slot.title,
+                       frame: CGRect(x: area.minX, y: area.minY, width: slot.width, height: slot.height), displayUUID: display.uuid)
+        }
+        let plan = WorkPlanner.plan(layout: layout, displays: model.displays, primaryHeight: height, live: live)
+        return WorkRestorePreview(layout: layout, plan: plan, excluded: [1])
     }
 }

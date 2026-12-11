@@ -98,7 +98,10 @@ struct SplitTarget: Equatable { let pid: pid_t; let name: String }
 /// 记录最近一次激活的“非本 App”应用（只观察通知，不轮询）
 protocol SplitAppTracker { var lastExternal: SplitTarget? { get }; func reactivate(_ t: SplitTarget) }
 final class SystemAppTracker: SplitAppTracker {
-    private(set) var lastExternal: SplitTarget?
+    private var lastActive: SplitTarget?
+    var lastExternal: SplitTarget? {
+        NSWorkspace.shared.frontmostApplication.flatMap(Self.target) ?? lastActive
+    }
     private var obs: NSObjectProtocol?
     init() {
         if let a = NSWorkspace.shared.frontmostApplication { note(a) }
@@ -107,8 +110,12 @@ final class SystemAppTracker: SplitAppTracker {
         }
     }
     private func note(_ a: NSRunningApplication) {
-        guard a.processIdentifier != getpid(), a.activationPolicy == .regular else { return }
-        lastExternal = SplitTarget(pid: a.processIdentifier, name: a.localizedName ?? "前台应用")
+        if let target = Self.target(a) { lastActive = target }
+    }
+    private static func target(_ a: NSRunningApplication) -> SplitTarget? {
+        guard a.processIdentifier != getpid(), a.activationPolicy == .regular,
+              a.bundleIdentifier != PanePreferences.domain else { return nil }
+        return SplitTarget(pid: a.processIdentifier, name: a.localizedName ?? "前台应用")
     }
     func reactivate(_ t: SplitTarget) { NSRunningApplication(processIdentifier: t.pid)?.activate(options: []) }
 }
@@ -117,8 +124,12 @@ protocol SplitWindowDriver {
     func trusted() -> Bool
     func focusedFrame(pid: pid_t) -> CGRect?  // AX 坐标；同时把该窗口设为下一次 setFocused 的对象
     var armedWindow: AnyObject? { get }       // 当前选中的具体窗口（撤销用）
+    var armedTitle: String? { get }
     func arm(_ window: AnyObject) -> CGRect?  // 重新选中一个具体窗口；窗口已关闭返回 nil
     func setFocused(_ r: CGRect) -> CGRect? // 返回读回
+}
+extension SplitWindowDriver {
+    var armedTitle: String? { nil }
 }
 final class AXWindowDriver: SplitWindowDriver {
     private var lastWin: AXUIElement?
@@ -135,15 +146,17 @@ final class AXWindowDriver: SplitWindowDriver {
                 return WindowSafety.eligible(element) ? element : nil
             }
         }
-        var ws: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(a, kAXWindowsAttribute as CFString, &ws) == .success, let arr = ws as? [AXUIElement] else { return nil }
-        return arr.first { w in
-            var s: CFTypeRef?
-            return AXUIElementCopyAttributeValue(w, kAXSubroleAttribute as CFString, &s) == .success && (s as? String) == (kAXStandardWindowSubrole as String) && WindowSafety.eligible(w)
-        }
+        return nil
     }
     private func frame(_ w: AXUIElement) -> CGRect? { WindowSafety.frame(of: w) }
     var armedWindow: AnyObject? { lastWin }
+    var armedTitle: String? {
+        guard let lastWin else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(lastWin, kAXTitleAttribute as CFString, &value) == .success else { return nil }
+        let title = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title?.isEmpty == false ? title : nil
+    }
     func arm(_ window: AnyObject) -> CGRect? {
         guard trusted(), CFGetTypeID(window) == AXUIElementGetTypeID() else { lastWin = nil; return nil }
         let w = window as! AXUIElement
@@ -270,8 +283,9 @@ struct SplitPrefs {
         var m = (d.dictionary(forKey: v2Key) as? [String: Data]) ?? [:]
         if m.removeValue(forKey: uuid) != nil { d.set(m, forKey: v2Key) }
     }
-    // 2.10：窗口之间和屏幕边缘的间距（所有屏幕共用），0–24 pt
+    // Existing installations keep their old global default until a screen is edited.
     private let gapKey = "split.gap"
+    private let displayGapKey = "split.displayGaps"
     static let gapRange = 0...24
     var gap: CGFloat {
         guard let v = d.object(forKey: gapKey) as? Int else { return SplitLayout.gap }
@@ -280,10 +294,46 @@ struct SplitPrefs {
     func setGap(_ v: Int) {
         d.set(min(max(v, Self.gapRange.lowerBound), Self.gapRange.upperBound), forKey: gapKey)
     }
+    func gap(for uuid: String) -> CGFloat {
+        guard let value = (d.dictionary(forKey: displayGapKey) as? [String: Int])?[uuid],
+              Self.gapRange.contains(value) else { return gap }
+        return CGFloat(value)
+    }
+    func layout(for uuid: String) -> LayoutConfiguration {
+        let columns = weights(uuid).map(SplitCustom.percents) ?? [50, 50]
+        let rows = rowPercents(uuid)
+        return LayoutConfiguration(columns: columns,
+            rows: rows.count == columns.count ? rows : Array(repeating: [], count: columns.count),
+            gap: Int(gap(for: uuid)))
+    }
+
+    @discardableResult func save(_ layout: LayoutConfiguration, for uuid: String) -> Bool {
+        guard !uuid.isEmpty, layout.isValid else { return false }
+        // Keeping the original template on gap-only edits preserves exact legacy ratios.
+        let old = self.layout(for: uuid)
+        if old.columns != layout.columns || old.rows != layout.rows {
+            var templates = (d.dictionary(forKey: key) as? [String: String]) ?? [:]
+            templates[uuid] = nil
+            d.set(templates, forKey: key)
+            var widths = (d.dictionary(forKey: customKey) as? [String: [Int]]) ?? [:]
+            widths[uuid] = layout.columns
+            d.set(widths, forKey: customKey)
+            writeV2(SplitLayoutV2(displayID: uuid, columnPercents: layout.columns, rowPercentsByColumn: layout.rows))
+            var legacyRows = (d.dictionary(forKey: rowsKey) as? [String: [Int]]) ?? [:]
+            legacyRows[uuid] = layout.rows.map { $0.count == 2 ? 2 : 1 }
+            d.set(legacyRows, forKey: rowsKey)
+        }
+        if old.gap != layout.gap {
+            var gaps = (d.dictionary(forKey: displayGapKey) as? [String: Int]) ?? [:]
+            gaps[uuid] = layout.gap
+            d.set(gaps, forKey: displayGapKey)
+        }
+        return self.layout(for: uuid) == layout
+    }
     /// 这块屏幕的全部区（AppKit 坐标），唯一入口：模板或自定义比例 + 上下平分 + 间距
     func zones(_ uuid: String, in visible: CGRect) -> [CGRect]? {
         guard let ws = weights(uuid) else { return nil }
-        return SplitLayout.rects(weights: ws, rowPercents: rowPercents(uuid), in: visible, gap: gap)
+        return SplitLayout.rects(weights: ws, rowPercents: rowPercents(uuid), in: visible, gap: gap(for: uuid))
     }
     func title(_ uuid: String) -> String? { template(uuid)?.title ?? custom(uuid).map { "自定义 " + SplitCustom.title($0) } }
     /// 布局签名：命令生成时记下，执行前核对（屏幕断连或布局变化后不执行旧区域）
