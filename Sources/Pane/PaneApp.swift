@@ -51,6 +51,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hotkey?.perform = { [weak self] in self?.toggleQuickPanel(anchorToMenu: false) }
             registerHotkey()
             hotkeyObserver = NotificationCenter.default.addObserver(forName: .paneHotkeyChanged, object: nil, queue: .main) { [weak self] _ in self?.registerHotkey() }
+            let monitor = StackMonitor.shared
+            monitor.onChange = { [weak self] stacks in self?.model.stacks = stacks }
+            model.showStack = { monitor.preview($0) }
+            model.selectStackWindow = { monitor.select($0, in: $1) }
+            model.onStackChange = { [weak self] in
+                guard let model = self?.model, model.stackRailEnabled, model.trusted else { monitor.stop(); return }
+                if monitor.started { monitor.schedule() } else { monitor.start() }
+            }
+            model.onStackChange?()
+            SplitHUD.undoAction = { [weak self] in self?.model.undoMove() }
+            DragZones.shared.status = { [weak self] message in self?.model.dragStatus = message }
             model.onDragChange = { value in if value { DragZones.shared.start() } else { DragZones.shared.stop() } }
             if model.dragEnabled { DragZones.shared.start() }
             SplitHUD.notify = { [weak self] text in self?.model.notice = text }
@@ -172,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.notice = outcome.message
         if outcome.reachedZone {
             hidePanel()
-            SplitHUD.show(outcome.message)
+            SplitHUD.show(outcome.message, undoable: model.controller.lastMoveVersion == model.controller.operationVersion)
         }
     }
 
@@ -187,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showMain(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
-        hidePanel(); DragZones.shared.stop()
+        hidePanel(); DragZones.shared.stop(); StackMonitor.shared.stop()
         if let hotkeyObserver { NotificationCenter.default.removeObserver(hotkeyObserver) }
     }
 

@@ -11,11 +11,11 @@ struct LayoutPreset: Identifiable {
     var columns: [Int]
     var rows: [[Int]]
     static let all: [LayoutPreset] = [
-        .init(id: "halves", title: "并排", detail: "两个窗口，各占一半", columns: [50, 50], rows: [[], []]),
-        .init(id: "focus", title: "主次", detail: "留出更宽的专注区域", columns: [67, 33], rows: [[], []]),
-        .init(id: "wide", title: "宽屏", detail: "中间工作，两侧参考", columns: [25, 50, 25], rows: [[], [], []]),
-        .init(id: "reference", title: "参考", detail: "左侧主窗口，右侧上下排", columns: [67, 33], rows: [[], [50, 50]]),
-        .init(id: "quarters", title: "四格", detail: "四个窗口，一览全局", columns: [50, 50], rows: [[50, 50], [50, 50]])
+        .init(id: "halves", title: "并排", detail: "左右各一半", columns: [50, 50], rows: [[], []]),
+        .init(id: "focus", title: "主次", detail: "左宽右窄", columns: [67, 33], rows: [[], []]),
+        .init(id: "wide", title: "宽屏", detail: "中间宽，两侧窄", columns: [25, 50, 25], rows: [[], [], []]),
+        .init(id: "reference", title: "参考", detail: "左一右二", columns: [67, 33], rows: [[], [50, 50]]),
+        .init(id: "quarters", title: "四格", detail: "四区等分", columns: [50, 50], rows: [[50, 50], [50, 50]])
     ]
 }
 
@@ -33,7 +33,26 @@ final class AppModel: ObservableObject {
     @Published var targetName = "尚未选中窗口"
     @Published private(set) var targetTitle: String?
     @Published var notice = ""
+    @Published var ruleSelections: [String: LiveWindow] = [:]
+    @Published var dragStatus = ""
+    var dragHint: String {
+        if !dragEnabled { return "开启后，按住 Shift 拖动其他应用的标题栏。" }
+        if !trusted { return "尚未获得辅助功能权限，拖动分屏暂不可用。" }
+        if !DragZones.shared.running { return "监听未启动，请关闭后重新打开拖动分屏。" }
+        return dragStatus.isEmpty ? "按住 Shift 拖动标题栏，移入高亮分区后先松鼠标。" : dragStatus
+    }
     @Published var dragEnabled = false
+    @Published private(set) var stackRailEnabled = false
+    @Published var stacks: [ZoneStack] = []
+    var stackHint: String {
+        if stackRailEnabled && !trusted { return "开启辅助功能后，即可切换叠放窗口。" }
+        if !stacks.isEmpty { return "已识别 \(stacks.count) 个叠放区。移到分区左缘，点击图标切换窗口。" }
+        return "把两个窗口放到同一区，移到分区左缘即可切换。"
+    }
+    var onStackChange: (() -> Void)?
+    var showStack: ((ZoneStack) -> Void)?
+    var selectStackWindow: ((UInt32, ZoneStack) -> Void)?
+
     @Published var live: [LiveWindow] = []
     @Published var selectedWindows = Set<UInt32>()
     @Published var modes: [WorkLayout] = []
@@ -60,9 +79,10 @@ final class AppModel: ObservableObject {
         controller.prefs = SplitPrefs(defaults)
         modes = WorkStore(defaults).layouts(); rules = AppZoneStore(defaults).all()
         dragEnabled = defaults.bool(forKey: DragZones.prefKey)
+        stackRailEnabled = defaults.bool(forKey: "split.stackRail")
         refreshDisplays()
         trusted = !previewOnly && controller.driver.trusted()
-        controller.didMove = { [weak self] in self?.batchUndo = []; self?.undoIdentity = [:]; self?.objectWillChange.send() }
+        controller.didMove = { [weak self] in self?.batchUndo = []; self?.undoIdentity = [:]; self?.onStackChange?(); self?.objectWillChange.send() }
         if !previewOnly {
             _ = controller.tracker
             screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.refreshDisplays() }
@@ -106,8 +126,15 @@ final class AppModel: ObservableObject {
 
     func refreshTarget(capture: Bool = false) {
         if previewOnly { return }
+        let wasTrusted = trusted
         trusted = controller.driver.trusted()
-        if capture { controller.capture() }
+        if trusted && !wasTrusted { notice = "已获得辅助功能权限。" }
+        if trusted != wasTrusted {
+            dragStatus = ""
+            onStackChange?()
+            if dragEnabled { onDragChange?(false); onDragChange?(true) }
+        }
+        if capture || (trusted && !wasTrusted) { controller.capture() }
         targetName = target?.name ?? "尚未选中窗口"
         targetTitle = controller.capturedWindow?.title
     }
@@ -119,6 +146,7 @@ final class AppModel: ObservableObject {
         clampSelectedZone()
         // A stale preview must never become an executable plan after an edit.
         rulePlan = nil; rulePreviewSource = nil
+        onStackChange?()
     }
 
     func preset(_ preset: LayoutPreset) {
@@ -183,7 +211,7 @@ final class AppModel: ObservableObject {
         guard !hasDraft else { notice = "先保存或放弃草稿，再移动窗口。"; return }
         refreshTarget()
         notice = controller.place(index: index ?? selectedZone, on: displayID)
-        SplitHUD.show(notice); objectWillChange.send()
+        SplitHUD.show(notice, undoable: controller.lastMoveVersion == controller.operationVersion); objectWillChange.send()
     }
 
     func undoMove() {
@@ -191,37 +219,48 @@ final class AppModel: ObservableObject {
         if !batchUndo.isEmpty {
             refreshDisplays()
             let current = windows.liveWindows()
-            let eligible = batchUndo.filter { item in
-                guard let before = undoIdentity[item.id], let now = current.first(where: { $0.id == item.id }) else { return false }
-                return before.pid == now.pid && before.appKey == now.appKey && displays.contains { $0.uuid == before.displayUUID }
+            let eligible = batchUndo.compactMap { item in
+                item.destination(identity: undoIdentity[item.id], current: current, displays: displays, primaryHeight: controller.screens.primaryHeight)
             }
             let unavailable = batchUndo.filter { item in !eligible.contains { $0.id == item.id } }
             let result = WorkApply.undo(eligible, mover: windows)
             notice = WorkApply.undoSummary(restored: result.restored, skipped: result.skipped, en: false)
-            if !unavailable.isEmpty { notice += "\(unavailable.count) 个原窗口或屏幕不再可用，已跳过。" }
+            if !unavailable.isEmpty { notice += "\(unavailable.count) 个原窗口或屏幕暂不可用，恢复后可重试。" }
             if batchIsMode {
                 modeResultLines = result.restored.map { "\($0) · 已撤销恢复" }
                     + result.skipped.map { $0.text(en: false) }
                     + unavailable.map { "\(windowName($0.app, $0.title)) · 原窗口或屏幕不再可用" }
             }
-            batchUndo = eligible.filter { item in
-                guard let current = windows.currentFrame(id: item.id) else { return false }
-                return SplitLayout.classify(target: item.frame, actual: current) != .ok
-            }
+            batchUndo.removeAll { result.completed.contains($0.id) }
             if batchUndo.isEmpty { undoIdentity = [:] }
         } else { notice = controller.undoLast() }
+        onStackChange?()
         SplitHUD.show(notice); objectWillChange.send()
+    }
+
+    func recheckPermission() {
+        refreshTarget(capture: true)
+        notice = trusted ? "已获得辅助功能权限。" : "仍未授权。请在系统设置中移除旧的分寸，再添加当前应用。"
     }
 
     func requestPermission() {
         guard !previewOnly else { return }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        trusted = AXIsProcessTrustedWithOptions(options)
+        _ = AXIsProcessTrustedWithOptions(options)
+        refreshTarget()
         SplitController.openAXSettings()
+    }
+
+    func setStackRail(_ enabled: Bool) {
+        guard !previewOnly else { return }
+        stackRailEnabled = enabled
+        defaults.set(enabled, forKey: "split.stackRail")
+        onStackChange?()
     }
 
     func setDrag(_ enabled: Bool) {
         guard !previewOnly else { return }
+        dragStatus = ""
         dragEnabled = enabled; defaults.set(enabled, forKey: DragZones.prefKey); onDragChange?(enabled)
     }
 
@@ -280,7 +319,7 @@ final class AppModel: ObservableObject {
         rememberBatch(outcome.undo, fromMode: true)
         modeResultLines = outcome.moved.map { "\(windowName($0.app, $0.title)) · \($0.limited ? "已移动，尺寸受限" : "已恢复")" }
             + outcome.skipped.map { $0.text(en: false) }
-        notice = "已恢复 \(outcome.moved.count) 个窗口，跳过 \(outcome.skipped.count) 项。"
+        notice = "已恢复 \(outcome.moved.filter { !$0.limited }.count) 个窗口，尺寸受限 \(outcome.moved.filter(\.limited).count) 个，跳过 \(outcome.skipped.count) 项。"
         if preview.uncheckedCount > 0 { notice += "\(preview.uncheckedCount) 项未选。" }
         modePreview = nil
     }
@@ -289,8 +328,16 @@ final class AppModel: ObservableObject {
 
     private func rememberBatch(_ items: [WorkUndoItem], fromMode: Bool = false) {
         guard !items.isEmpty else { return }
-        controller.clearUndo(); batchUndo = items; batchIsMode = fromMode
+        controller.clearUndo(); batchIsMode = fromMode
+        onStackChange?()
         undoIdentity = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        batchUndo = items.map { item in
+            var entry = item
+            if let screen = displays.first(where: { $0.uuid == undoIdentity[item.id]?.displayUUID }) {
+                entry.displayOrigin = WorkPlanner.axVisible(screen, primaryHeight: controller.screens.primaryHeight).origin
+            }
+            return entry
+        }
     }
 
     func assign(_ window: LiveWindow, zone: Int, stacking: Bool) {
@@ -302,29 +349,36 @@ final class AppModel: ObservableObject {
         let rule = AppZone(appKey: window.appKey, appName: window.appName, displayUUID: d.uuid, displayName: d.name,
             column: address.column, half: address.half, role: role, joinsStack: stacking)
         editUndo = (modes, rules)
+        ruleSelections[rule.id] = window
         rules.removeAll { $0.id == rule.id }; rules.append(rule); AppZoneStore(defaults).write(rules)
         rulePlan = nil; notice = "已指定 \(window.appName) → \(names[zone])。预览后应用。"
     }
 
-    func removeRule(_ rule: AppZone) { editUndo = (modes, rules); rules.removeAll { $0.id == rule.id }; AppZoneStore(defaults).write(rules); rulePlan = nil }
+    func selectWindow(_ window: LiveWindow, for rule: AppZone) {
+        ruleSelections[rule.id] = window
+        rulePlan = nil; rulePreviewSource = nil
+        notice = "窗口已选定，请重新预览。"
+    }
+
+    func removeRule(_ rule: AppZone) { ruleSelections[rule.id] = nil; editUndo = (modes, rules); rules.removeAll { $0.id == rule.id }; AppZoneStore(defaults).write(rules); rulePlan = nil }
 
     func previewRules() {
         refreshWindows(); guard trusted else { return }
         rulePreviewSource = rules
         rulePlan = AppZonePlanner.planAll(assignments: rules, displays: displays, prefs: prefs,
-            primaryHeight: controller.screens.primaryHeight, live: live)
+            primaryHeight: controller.screens.primaryHeight, live: live, selections: ruleSelections)
         notice = "请核对应用分区预览。"
     }
 
     func confirmRules() {
         guard let plan = rulePlan, rulePreviewSource == rules, trusted else { return }
-        refreshWindows()
+        refreshWindows(); guard trusted else { return }
         let fresh = AppZonePlanner.planAll(assignments: rules, displays: controller.screens.displays, prefs: prefs,
-            primaryHeight: controller.screens.primaryHeight, live: live)
+            primaryHeight: controller.screens.primaryHeight, live: live, selections: ruleSelections)
         guard fresh == plan else { rulePlan = fresh; notice = "窗口或布局发生变化，已更新预览，请再次核对。"; return }
         let outcome = AppZoneApply.apply(steps: fresh, mover: windows, raise: windows.raise)
         rememberBatch(outcome.undo); resultLines = outcome.lines
-        notice = "已移动 \(outcome.moved.count) 个窗口，跳过 \(outcome.skipped.count) 项。"; rulePlan = nil
+        notice = "已移动 \(outcome.moved.filter { !$0.limited }.count) 个窗口，尺寸受限 \(outcome.moved.filter(\.limited).count) 个，跳过 \(outcome.skipped.count) 项。"; rulePlan = nil
     }
 
     func bringForward(_ window: LiveWindow) {
@@ -339,6 +393,7 @@ final class AppModel: ObservableObject {
 
     func undoEdit() {
         guard let previous = editUndo else { return }
+        ruleSelections.removeAll()
         modes = previous.modes; rules = previous.rules
         WorkStore(defaults).write(modes); AppZoneStore(defaults).write(rules); editUndo = nil
         modePreview = nil; rulePlan = nil; notice = "已撤销最近一次编辑。"
@@ -347,10 +402,11 @@ final class AppModel: ObservableObject {
     func importOptimizer() {
         let count = PanePreferences.importOptimizer(into: defaults)
         if count > 0 {
+            ruleSelections.removeAll()
             drafts.removeAll()
             modePreview = nil; rulePlan = nil; rulePreviewSource = nil
         }
         modes = WorkStore(defaults).layouts(); rules = AppZoneStore(defaults).all()
-        refreshDisplays(); notice = count == 0 ? "没有找到可导入的分屏设置。" : "已导入布局、工作模式和应用分区（\(count) 类设置）。"
+        refreshDisplays(); onStackChange?(); notice = count == 0 ? "没有找到可导入的分屏设置。" : "已导入布局、工作模式和应用分区（\(count) 类设置）。"
     }
 }

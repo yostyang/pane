@@ -4,7 +4,9 @@ import AppKit
 
 final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var windows: [NSWindow] = []
-    let output = CommandLine.arguments[1]
+    // Launch Services may start the fixture without arguments during a manual drag test.
+    let output = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("/") })
+        ?? FileManager.default.temporaryDirectory.appendingPathComponent("pane-fixture-\(getpid()).json").path
     func applicationDidFinishLaunching(_ notification: Notification) {
         let screen = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         for (index, title) in ["Pane QA · Window A", "Pane QA · Window B"].enumerated() {
@@ -18,14 +20,18 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         windows.first?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); write()
         DispatchQueue.main.asyncAfter(deadline: .now() + 600) { NSApp.terminate(nil) }
     }
+    func windowDidBecomeMain(_ notification: Notification) { write() }
+    func windowDidResignMain(_ notification: Notification) { write() }
+    func applicationDidBecomeActive(_ notification: Notification) { write() }
+    func applicationDidResignActive(_ notification: Notification) { write() }
     func windowDidMove(_ notification: Notification) { write() }
     func windowDidResize(_ notification: Notification) { write() }
     func write() {
         let list = windows.map { window -> [String: Any] in
             let r = window.frame
-            return ["title": window.title, "id": window.windowNumber, "x": r.minX, "y": r.minY, "width": r.width, "height": r.height]
+            return ["main": window.isMainWindow, "title": window.title, "id": window.windowNumber, "x": r.minX, "y": r.minY, "width": r.width, "height": r.height]
         }
-        if let data = try? JSONSerialization.data(withJSONObject: ["pid": getpid(), "windows": list], options: [.prettyPrinted, .sortedKeys]) {
+        if let data = try? JSONSerialization.data(withJSONObject: ["pid": getpid(), "active": NSApp.isActive, "windows": list], options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: output), options: .atomic)
         }
     }

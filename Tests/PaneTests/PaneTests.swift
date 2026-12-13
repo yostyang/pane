@@ -253,6 +253,79 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(driver.writes.count, count); XCTAssertTrue(controller.canUndo)
     }
 
+    func testShiftDropFillsWideScreenCenterWithGapAndUndoesToMouseDownFrame() throws {
+        let (controller, driver, _, screens) = fixture()
+        screens.displays = [SplitDisplay(uuid: "main", name: "Wide",
+            visible: CGRect(x: 0, y: 0, width: 5120, height: 2130), scale: 1)]
+        screens.primaryHeight = 2160
+        controller.prefs.set(.threeCol, for: "main")
+        let layout = try XCTUnwrap(controller.placementLayout(on: "main"))
+        let targets = layout.zones.map { SplitLayout.toAX($0, primaryHeight: layout.primaryHeight) }
+        let source = DragTests.Source()
+        let before = CGRect(x: 120, y: 140, width: 640, height: 452)
+        source.frame = SplitLayout.toAX(before, primaryHeight: layout.primaryHeight)
+        let untouched = driver.frames["second"]
+        var gesture = WindowDragGesture()
+        let start = CGPoint(x: 320, y: source.frame.minY + 15)
+        let end = CGPoint(x: 2380, y: 670)
+        gesture.mouseDown(start, shift: true, source: source)
+        source.frame = source.frame.offsetBy(dx: end.x - start.x, dy: end.y - start.y)
+        driver.frames["window"] = source.frame
+        gesture.mouseDragged(end, shift: true, source: source, zonesAt: { _ in targets })
+        XCTAssertEqual(gesture.active, 1)
+        var drop = try XCTUnwrap(gesture.mouseUp(end, shift: true, source: source, zonesAt: { _ in targets }))
+        drop.displayID = "main"
+        var displayed = source.frame
+        driver.transform = { target in
+            let result = WindowSafety.place(target, read: { displayed }, resize: { displayed.size = target.size },
+                move: { displayed.origin = target.origin }, wait: { XCTFail("Immediate app") })
+            return result ?? displayed
+        }
+        XCTAssertTrue(controller.placeDragged(drop).contains("中间 1/2"))
+        XCTAssertEqual(SplitLayout.fromAX(displayed, primaryHeight: layout.primaryHeight),
+                       CGRect(x: 1288, y: 8, width: 2544, height: 2114))
+        _ = controller.undoLast()
+        XCTAssertEqual(SplitLayout.fromAX(displayed, primaryHeight: layout.primaryHeight), before)
+        XCTAssertEqual(driver.frames["second"], untouched)
+        XCTAssertEqual(driver.writes.map { $0.0 }, ["window", "window"])
+    }
+
+    func testDropTargetsExactDisplayAndUndoRestoresOriginalWindow() throws {
+        let (controller, driver, _, _) = fixture()
+        let original = try XCTUnwrap(driver.frames["first"])
+        let layout = try XCTUnwrap(controller.placementLayout(on: "main"))
+        let rect = SplitLayout.toAX(layout.zones[1], primaryHeight: layout.primaryHeight)
+        var drop = WindowDragGesture.Drop(window: .init(handle: "first" as NSString, pid: 54321, name: "Writer", frame: original),
+            original: original, target: rect, zone: 1, down: .zero, up: rect.origin, displayID: "offline")
+        driver.active = "second"
+        _ = controller.placeDragged(drop)
+        XCTAssertTrue(driver.writes.isEmpty)
+        drop.displayID = "main"
+        driver.frames["first"] = original.offsetBy(dx: 230, dy: 100)
+        XCTAssertTrue(controller.placeDragged(drop).contains("右侧 1/2"))
+        XCTAssertEqual(driver.frames["first"], rect)
+        _ = controller.undoLast()
+        XCTAssertEqual(driver.frames["first"], original)
+        XCTAssertEqual(driver.writes.map { $0.0 }, ["first", "first"])
+    }
+
+    func testRepeatedPlacementPreservesPriorUndoAndBlockedResizeIsNotSuccess() throws {
+        let (controller, driver, _, _) = fixture()
+        let original = driver.frames["first"]
+        let session = QuickPanelSession(controller: controller, fallbackDisplayID: "main")
+        _ = session.apply(0)
+        _ = controller.place(index: 0, on: "main")
+        XCTAssertEqual(driver.writes.count, 1)
+        _ = controller.undoLast()
+        XCTAssertEqual(driver.frames["first"], original)
+        let rect = try XCTUnwrap(driver.writes.first?.1)
+        let blocked = CGRect(origin: rect.origin, size: CGSize(width: 980, height: 700))
+        driver.frames["first"] = blocked
+        driver.transform = { _ in blocked }
+        XCTAssertFalse(try XCTUnwrap(session.apply(0)).reachedZone)
+        XCTAssertFalse(controller.canUndo)
+    }
+
     func testStaleDragDropIsRejectedAfterLayoutChanges() {
         let (controller, driver, _, _) = fixture()
         let rect = SplitLayout.toAX(controller.prefs.zones("main", in: controller.screens.displays[0].visible)![0], primaryHeight: 900)
@@ -344,6 +417,63 @@ final class WorkTests: XCTestCase {
         let undo = WorkApply.undo(outcome.undo, mover: mover)
         XCTAssertTrue(undo.restored.isEmpty); XCTAssertEqual(undo.skipped.count, 1)
     }
+    func testDuplicateDisplayTargetsAndAmbiguousTitlesRequireResolution() {
+        let domain = "com.yost.pane.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!; defer { defaults.removePersistentDomain(forName: domain) }
+        let prefs = SplitPrefs(defaults)
+        let other = SplitDisplay(uuid: "other", name: "Other", visible: screen.visible.offsetBy(dx: 1440, dy: 0), scale: 2)
+        let screens = [screen, other]
+        let rules = screens.map { display -> AppZone in
+            prefs.set(.halves, for: display.uuid)
+            return AppZone(appKey: window().appKey, appName: "Writer", displayUUID: display.uuid, displayName: display.name, column: 0, half: .whole, role: .title("Draft"))
+        }
+        func plan(_ windows: [LiveWindow], _ selections: [String: LiveWindow] = [:]) -> [AppZonePlanner.Step] {
+            AppZonePlanner.planAll(assignments: rules, displays: screens, prefs: prefs, primaryHeight: 900, live: windows, selections: selections)
+        }
+        XCTAssertEqual(plan([window()]).map(\.action), Array(repeating: .skip(.conflict(app: "Writer")), count: 2))
+        let second = window(id: 2)
+        XCTAssertEqual(plan([window(), second]).map(\.action), Array(repeating: .skip(.needsSelection(app: "Writer")), count: 2))
+        let pins = [rules[0].id: window(), rules[1].id: second]
+        let resolved = plan([second, window()], pins)
+        XCTAssertEqual(resolved.filter(\.isMove).count, 2)
+        XCTAssertEqual(plan([second], pins).filter(\.isMove).count, 1)
+        var replacement = second; replacement.pid += 1
+        XCTAssertFalse(plan([window(), replacement], pins)[1].isMove)
+        XCTAssertNil(WindowRoleMatch.pick(.ordinal(1), appKey: second.appKey, live: [second, window()], used: []))
+    }
+
+    func testNoOpAndBlockedResizeDoNotCountAsRuleOrModeSuccess() {
+        final class Blocked: WorkWindowMoving {
+            var writes = 0
+            let frame = CGRect(x: 30, y: 50, width: 700, height: 600)
+            func currentFrame(id: UInt32) -> CGRect? { frame }
+            func move(id: UInt32, to frame: CGRect) -> CGRect? { writes += 1; return self.frame }
+        }
+        let mover = Blocked()
+        let rects = [mover.frame, CGRect(x: 30, y: 50, width: 900, height: 600)]
+        for rect in rects {
+            let steps = [AppZonePlanner.Step(app: "Writer", appKey: window().appKey, action: .move(windowID: 1, rect: rect, zone: "Left", extraWindows: 0))]
+            let result = AppZoneApply.apply(steps: steps, mover: mover)
+            XCTAssertTrue(result.moved.isEmpty && result.undo.isEmpty)
+            let plan = WorkPlan(layoutID: UUID(), layoutName: "Test", steps: [.move(windowID: 1, app: "Writer", title: "Draft", display: "Main", rect: rect)])
+            let outcome = WorkApply.apply(plan: plan, mover: mover)
+            XCTAssertTrue(outcome.moved.isEmpty && outcome.undo.isEmpty)
+        }
+        XCTAssertEqual(mover.writes, 2)
+    }
+
+    func testUndoDestinationWaitsForOriginalDisplayAndRebasesAfterReconnect() {
+        let saved = window()
+        let item = WorkUndoItem(id: saved.id, frame: saved.frame, app: saved.appName, title: saved.title,
+                                displayOrigin: WorkPlanner.axVisible(screen, primaryHeight: 900).origin)
+        XCTAssertNil(item.destination(identity: saved, current: [saved], displays: [], primaryHeight: 900))
+        var different = saved; different.pid += 1
+        XCTAssertNil(item.destination(identity: saved, current: [different], displays: [screen], primaryHeight: 900))
+        let connected = SplitDisplay(uuid: screen.uuid, name: screen.name, visible: screen.visible.offsetBy(dx: -1440, dy: 0), scale: 2)
+        XCTAssertEqual(item.destination(identity: saved, current: [saved], displays: [connected], primaryHeight: 1000)?.frame,
+                       saved.frame.offsetBy(dx: -1440, dy: 100))
+    }
+
     func testAppRulesRespectStackOptInAndWindowRoles() {
         let domain = "com.yost.pane.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: domain)!; defer { defaults.removePersistentDomain(forName: domain) }
@@ -363,9 +493,10 @@ final class WorkTests: XCTestCase {
 final class DragTests: XCTestCase {
     final class Source: DragWindowSource {
         var calls = 0
+        var misses = 0
         var frame = CGRect(x: 0, y: 0, width: 600, height: 400)
         func trusted() -> Bool { true }
-        func window(at point: CGPoint) -> DragWindow? { calls += 1; return .init(handle: "window" as NSString, pid: 44, name: "App", frame: frame) }
+        func window(at point: CGPoint) -> DragWindow? { calls += 1; if calls <= misses { return nil }; return .init(handle: "window" as NSString, pid: 44, name: "App", frame: frame) }
         func frame(of handle: AnyObject) -> CGRect? { calls += 1; return frame }
     }
     func testNormalDragDoesNoAccessibilityQueries() {
@@ -389,6 +520,95 @@ final class DragTests: XCTestCase {
         drag.mouseDragged(CGPoint(x: 30, y: 30), shift: true, source: source, zonesAt: { _ in [zone] })
         XCTAssertNil(drag.mouseUp(CGPoint(x: 40, y: 40), shift: true, zonesAt: { _ in [zone] }))
     }
+    func testAnimatedMoveAndResizeCompleteBeforeTheNextWrite() {
+        let target = CGRect(x: 1288, y: 38, width: 2544, height: 2114)
+        var current = CGRect(x: 820, y: 1568, width: 640, height: 452)
+        var frames = [CGRect]()
+        var writes = [String]()
+        let final = WindowSafety.place(target, read: { current }, resize: {
+            XCTAssertTrue(frames.isEmpty, "Resize would cancel the position animation")
+            writes.append("size")
+            frames = [current, CGRect(origin: target.origin, size: CGSize(width: 980, height: 660)), target]
+        }, move: {
+            XCTAssertTrue(frames.isEmpty, "Position write would cancel the resize animation")
+            writes.append("position")
+            frames = [current, current.offsetBy(dx: 200, dy: -900), CGRect(origin: target.origin, size: current.size)]
+        }, wait: { if !frames.isEmpty { current = frames.removeFirst() } })
+        XCTAssertEqual(final, target)
+        XCTAssertEqual(writes, ["position", "size"])
+        XCTAssertTrue(WindowDragGesture.needsRetry(target: target, actual: CGRect(origin: target.origin, size: CGSize(width: 640, height: 452))))
+        XCTAssertFalse(WindowDragGesture.needsRetry(target: target, actual: final))
+    }
+
+    func testAXCanReportRequestedOrStaleGeometryUntilAnimationEnds() {
+        let target = CGRect(x: 8, y: 38, width: 1272, height: 2114)
+        for eager in [true, false] {
+            var visible = CGRect(x: 120, y: 1568, width: 640, height: 452)
+            var pending = visible
+            var ticks = 0
+            let actual = WindowSafety.place(target, read: { eager ? pending : visible }, resize: {
+                XCTAssertEqual(visible.origin, target.origin, "Resize interrupted the move")
+                pending.size = target.size
+                ticks = 14
+            }, move: {
+                pending.origin = target.origin
+                ticks = 14
+            }, wait: {
+                ticks -= 1
+                if ticks == 0 { visible = pending }
+            }, displayed: { $0 == visible })
+            XCTAssertEqual(actual, target)
+            XCTAssertEqual(visible, target)
+        }
+    }
+
+    func testResizeOnlyIsImmediateAndClosedWindowStopsPlacement() {
+        let target = CGRect(x: 8, y: 8, width: 1272, height: 2114)
+        var frame: CGRect? = CGRect(origin: target.origin, size: CGSize(width: 640, height: 452))
+        let placed = WindowSafety.place(target, read: { frame }, resize: { frame = target },
+            move: { XCTFail("Already positioned") }, wait: { XCTFail("Immediate resize must not wait") })
+        XCTAssertEqual(placed, target)
+        frame = target.offsetBy(dx: 100, dy: 100)
+        XCTAssertNil(WindowSafety.place(target, read: { frame }, resize: { XCTFail("Window closed") }, move: { frame = nil }, wait: {}))
+    }
+
+    func testFastShiftDragSurvivesLateFrameAndMissingIntermediateEvent() throws {
+        let zone = CGRect(x: 800, y: 0, width: 800, height: 800)
+        for lateFrame in [false, true] {
+            let source = Source(), before = source.frame
+            var drag = WindowDragGesture()
+            drag.mouseDown(CGPoint(x: 50, y: 10), shift: true, source: source)
+            let end = CGPoint(x: 1200, y: 130)
+            if lateFrame { drag.mouseDragged(end, shift: true, source: source, zonesAt: { _ in [zone] }) }
+            source.frame.origin = CGPoint(x: 1150, y: 120)
+            let drop = try XCTUnwrap(drag.mouseUp(end, shift: true, source: source, zonesAt: { _ in [zone] }))
+            XCTAssertEqual(drop.target, zone); XCTAssertEqual(drop.original, before)
+            XCTAssertTrue(drop.capturedAtDown); XCTAssertEqual(drag.phase, .idle)
+        }
+    }
+
+    func testTransientHitMissRecoversAndHighlightsOnlyZoneUnderPointer() {
+        let left = CGRect(x: 0, y: 0, width: 390, height: 500)
+        let right = left.offsetBy(dx: 410, dy: 0)
+        let source = Source(); source.misses = 1
+        var drag = WindowDragGesture()
+        drag.mouseDown(.zero, shift: true, source: source)
+        drag.mouseDragged(CGPoint(x: 10, y: 10), shift: true, source: source, zonesAt: { _ in [left, right] })
+        source.frame.origin.x = 465
+        drag.mouseDragged(CGPoint(x: 475, y: 10), shift: true, source: source, zonesAt: { _ in [left, right] })
+        XCTAssertEqual(drag.active, 1)
+        XCTAssertNil(drag.mouseUp(CGPoint(x: 400, y: 10), shift: true, source: source, zonesAt: { _ in [left, right] }))
+    }
+
+    func testShiftClickStationaryWindowAndResizeNeverSnap() {
+        for delta in [CGFloat(0), 1, 20] {
+            var drag = WindowDragGesture(); let source = Source()
+            drag.mouseDown(.zero, shift: true, source: source)
+            source.frame.origin.x += delta; source.frame.size.width += delta
+            XCTAssertNil(drag.mouseUp(CGPoint(x: 300, y: 10), shift: true, source: source, zonesAt: { _ in [source.frame] }))
+        }
+    }
+
     func testShiftReleaseGraceHasStrictTimeBoundary() {
         XCTAssertTrue(WindowDragGesture.shiftCounts(held: false, lastHeld: 10, now: 10.2))
         XCTAssertFalse(WindowDragGesture.shiftCounts(held: false, lastHeld: 10, now: 10.5))

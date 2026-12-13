@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Pane is a native macOS window manager. Set up zones for each display, snap windows with a shortcut or drag, and save layouts you want to use again.">
+  <meta name="description" content="Pane 0.5.0 is a native macOS window manager. Shift-drag windows into zones and switch between stacked windows from the left edge.">
   <meta name="theme-color" content="#091310">
   <meta property="og:title" content="Pane · Window tiling for macOS">
-  <meta property="og:description" content="Give every window a place. Design display layouts, snap windows into place, and restore saved setups.">
-  <meta property="og:image" content="https://yostyang.github.io/pane/screenshots/layout-reference-dark.png">
+  <meta property="og:description" content="New in Pane 0.5.0 for macOS. Stack windows in a zone and switch between them from its left edge.">
+  <meta property="og:image" content="https://yostyang.github.io/pane/screenshots/layout-reference-dark.png?v=050">
   <title>Pane · Window tiling for macOS</title>
   <link rel="canonical" href="https://yostyang.github.io/pane/en/">
   <link rel="alternate" hreflang="zh-CN" href="https://yostyang.github.io/pane/">
   <link rel="alternate" hreflang="en" href="https://yostyang.github.io/pane/en/">
   <link rel="alternate" hreflang="x-default" href="https://yostyang.github.io/pane/">
   <link rel="icon" type="image/svg+xml" href="../pane.svg">
-  <link rel="stylesheet" href="../site.css">
-  <script src="../gallery.js" defer></script>
+  <link rel="stylesheet" href="../site.css?v=050">
+  <script src="../gallery.js?v=050" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to content</a>
@@ -38,20 +38,64 @@
   <main id="main">
     <section class="hero" aria-labelledby="headline">
       <div class="wrap hero-inner">
-        <a class="version" href="https://github.com/yostyang/pane/releases/tag/v0.3.0"><span class="dot" aria-hidden="true"></span>Pane 0.3.0 Preview</a>
+        <a class="version" href="https://github.com/yostyang/pane/releases/tag/v0.5.0"><span class="dot" aria-hidden="true"></span>Pane 0.5.0 Preview</a>
         <h1 id="headline">Give every window<br><span class="gradient">a place</span></h1>
-        <p class="intro">Set up zones for each display and snap windows into place with a keystroke or a drag. Save the layouts you use so you can pick up where you left off.</p>
+        <p class="intro">Shift-drag a window to fit a zone. Stack a photo and a draft in the same zone, then switch between them from the left edge.</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.3.0/Pane-0.3.0.zip">
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.5.0/Pane-0.5.0.zip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
-            Download 0.3.0 for macOS
+            Download 0.5.0 for macOS
           </a>
           <a class="button secondary" href="#video">Watch the video</a>
         </div>
         <p class="meta">macOS 13 or later <span aria-hidden="true">·</span> Apple silicon and Intel</p>
-        <figure class="hero-shot">
-          <img src="../screenshots/layout-reference-dark.png" width="1080" height="760" fetchpriority="high" alt="Pane in dark mode, with a wide zone on the left and two stacked zones on the right.">
-          <figcaption>One wide zone for your main window, two stacked zones on the right. Screenshots show the Chinese interface.</figcaption>
+        <figure class="hero-shot" id="stack">
+          <div class="desktop">
+            <div class="demo-zone">
+              <div class="demo-rail" role="group" aria-label="Switch windows in the left zone" hidden>
+                <button type="button" aria-pressed="true" aria-controls="photo" aria-label="Photo preview">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#6ba3fb"/><circle cx="21" cy="10" r="4" fill="#fff4c2"/><path d="M3 24 12 12 18 20 22 16 29 24Z" fill="#fff"/></svg>
+                </button>
+                <button type="button" aria-pressed="false" aria-controls="draft" aria-label="Open draft">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#ff995a"/><path d="M8 6H20L24 10V26H8Z" fill="white"/><path d="M11 13H21M11 17H21M11 21H18" stroke="#e07843" stroke-width="2"/></svg>
+                </button>
+              </div>
+              <div aria-live="polite">
+                <div id="photo">
+                  <div class="demo-bar">Coastline.jpg</div>
+                  <svg class="coast" viewBox="0 0 620 350" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#669dbc"/><stop offset=".56" stop-color="#fbe1bc"/><stop offset="1" stop-color="#82c6ca"/></linearGradient>
+                      <linearGradient id="sea" x2=".1" y2="1"><stop stop-color="#92c6bd"/><stop offset="1" stop-color="#2b8595"/></linearGradient>
+                    </defs>
+                    <path fill="url(#sky)" d="M0 0H620V350H0Z"/>
+                    <circle fill="#fff3cc" cx="408" cy="130" r="47"/>
+                    <path fill="#869ea4" d="M0 82 116 121 166 152 217 145 287 174 326 177 386 199 441 180 521 171 620 109V244H0Z"/>
+                    <path fill="#447575" d="M0 91 110 148 173 162 201 184 260 191 304 219 620 240V300H0Z"/>
+                    <path fill="url(#sea)" d="M0 204H620V350H0Z"/>
+                    <path stroke="#ffe7af" stroke-width="3" stroke-linecap="round" d="M378 207h78m-63 6h41m-68 7h57m-30 8h33m-16 10h37m-60 13h25m-15 19h34"/>
+                    <path fill="#265a59" d="M0 144 92 194 164 206 225 229 279 237 307 249 212 245 171 258 0 266ZM620 153 560 173 526 203 485 216 620 223Z"/>
+                    <path fill="#133e42" d="M0 200 55 232 133 249 195 293 276 315 312 350H0ZM620 229 567 266 483 291 437 337 374 350H620Z"/>
+                    <path d="M329 249v-31l-17 31Zm3 0v-23l11 23Zm-23 3h38l-6 6h-26Z" fill="#fff6de"/>
+                  </svg>
+                </div>
+                <div id="draft" hidden>
+                  <div class="demo-bar">Travel journal.md</div>
+                  <div class="demo-paper"><strong>Morning by the sea</strong>
+                    <p>At first light, a sailboat slipped out of the bay.</p>
+                    <p>We followed the trail uphill. By the time we looked back, the sail was a white speck.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="demo-side">
+              <div class="demo-bar">Notes</div>
+              <div class="demo-paper"><strong>This week’s story</strong>
+                <ul><li>Sort photos</li><li>Choose a cover</li><li>Proofread draft</li></ul>
+              </div>
+            </div>
+          </div>
+          <figcaption>Stacking demo · Select an icon on the left to switch between the photo and the draft.</figcaption>
         </figure>
       </div>
     </section>
@@ -59,15 +103,15 @@
     <section id="video" class="section wrap" aria-labelledby="video-title">
       <div class="section-head">
         <h2 id="video-title">See how Pane works in 40 seconds</h2>
-        <p>Set up a display, snap windows into place, and restore a saved workspace.</p>
+        <p>See how to arrange windows and restore a workspace. The video shows an earlier interface.</p>
       </div>
       <figure class="film">
         <video controls playsinline preload="none" width="1920" height="1080"
           poster="../media/pane-promo-en-poster.jpg" aria-label="Pane product video in English, 40 seconds">
-          <source src="../media/pane-promo-en.mp4" type="video/mp4">
-          <p>Your browser cannot play this video. <a href="../media/pane-promo-en.mp4">Open the English MP4</a>.</p>
+          <source src="../media/pane-promo-en.mp4?v=050" type="video/mp4">
+          <p>Your browser cannot play this video. <a href="../media/pane-promo-en.mp4?v=050">Open the English MP4</a>.</p>
         </video>
-        <figcaption>English edition. App screenshots show the Chinese interface. <span aria-hidden="true">·</span> <a href="../media/pane-promo-en.mp4">Open the English MP4</a> <span aria-hidden="true">·</span> <a href="../#video" hreflang="zh-CN">Chinese edition</a></figcaption>
+        <figcaption>English edition. App screenshots show the Chinese interface. <span aria-hidden="true">·</span> <a href="../media/pane-promo-en.mp4?v=050">Open the English MP4</a> <span aria-hidden="true">·</span> <a href="../#video" hreflang="zh-CN">Chinese edition</a></figcaption>
       </figure>
     </section>
 
@@ -79,6 +123,14 @@
       </div>
       <div class="features">
         <article class="card featured">
+          <h3>Switch from the left edge</h3>
+          <p>Enable the stack switcher (叠放切换条) in Zones (分区). Place two windows in a zone, then hover over its left edge. Click an icon to switch or move away to hide the strip. Numbers distinguish windows from the same app.</p>
+        </article>
+        <article class="card">
+          <h3>Hold Shift to snap</h3>
+          <p>Turn on Shift-drag (⇧ 拖动分屏). Hold Shift and drag a window by its title bar. When the zone lights up, release the mouse first, then Shift. Pane moves and resizes the window to fit your saved layout.</p>
+        </article>
+        <article class="card">
           <div class="diagram" aria-hidden="true"><span></span><span></span><span></span></div>
           <h3>Set your own proportions</h3>
           <p>Keep a separate layout draft for each display. Drag dividers or enter exact percentages, then save. Your windows stay in place while you edit.</p>
@@ -94,7 +146,7 @@
         </article>
         <article class="card">
           <h3>Assign windows to zones</h3>
-          <p>Assign specific windows and switch between windows stacked in the same zone. You can also import layouts from Mac Optimizer.</p>
+          <p>Choose a window, display and zone, then preview the move. Allow stacking to assign more than one window to the same zone.</p>
         </article>
       </div>
     </section>
@@ -103,6 +155,7 @@
       <div class="section-head">
         <p class="eyebrow">App screenshots</p>
         <h2 id="gallery-title">See Pane in action</h2>
+        <p>Pane 0.5.0 has a Simplified Chinese interface. The screenshots show the app before Accessibility access is granted.</p>
       </div>
       <div class="gallery">
         <div class="gallery-controls" hidden>
@@ -117,8 +170,8 @@
           </div>
         </div>
         <figure>
-          <a id="shot-link" href="../screenshots/layout-reference-dark.png" aria-label="View full-size screenshot">
-            <img id="shot" src="../screenshots/layout-reference-dark.png" width="1080" height="760" alt="Edit a layout and save or discard its draft independently on each display." loading="lazy">
+          <a id="shot-link" href="../screenshots/layout-reference-dark.png?v=050" aria-label="View full-size screenshot">
+            <img id="shot" src="../screenshots/layout-reference-dark.png?v=050" width="1080" height="760" alt="Edit a layout and save or discard its draft independently on each display." loading="lazy">
           </a>
           <figcaption id="shot-caption" aria-live="polite">Edit a layout and save or discard its draft independently on each display.</figcaption>
         </figure>
@@ -135,11 +188,11 @@
             <li>Click the Accessibility setup button (<span lang="zh-CN">开启辅助功能</span>) and grant access to Pane (<span lang="zh-CN">分寸</span>) in System Settings.</li>
             <li>Choose a layout and a window, then place the window in a zone.</li>
           </ol>
-          <p class="notice">Version 0.3.0 is a preview and has not been notarized by Apple. The global shortcut, window placement, and Work Mode restore still need end-to-end testing. <a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md#030">Read the validation notes (Chinese)</a></p>
+          <p class="notice">Pane 0.5.0 is an ad hoc signed preview. Apple has not notarized it. If access stops working after an update, remove the old entry in Accessibility and add the current 分寸.app again. <a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md#050">Read the validation notes (Chinese)</a></p>
         </div>
         <div class="install-action">
-          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.3.0/Pane-0.3.0.zip">Download 0.3.0 Preview</a>
-          <a class="release-link" href="https://github.com/yostyang/pane/releases/tag/v0.3.0">Release notes and SHA-256</a>
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.5.0/Pane-0.5.0.zip">Download 0.5.0 Preview</a>
+          <a class="release-link" href="https://github.com/yostyang/pane/releases/tag/v0.5.0">Release notes and SHA-256</a>
         </div>
       </div>
     </section>

@@ -316,6 +316,19 @@ struct WorkUndoItem: Equatable {
     var frame: CGRect
     var app: String
     var title: String
+    var displayOrigin: CGPoint?
+
+    func destination(identity: LiveWindow?, current: [LiveWindow], displays: [SplitDisplay], primaryHeight: CGFloat) -> WorkUndoItem? {
+        guard let identity, let window = current.first(where: { $0.id == id }),
+              identity.id == id, window.pid == identity.pid, window.appKey == identity.appKey, window.canMove,
+              let display = displays.first(where: { $0.uuid == identity.displayUUID }) else { return nil }
+        var item = self
+        if let displayOrigin {
+            let now = WorkPlanner.axVisible(display, primaryHeight: primaryHeight)
+            item.frame = frame.offsetBy(dx: now.minX - displayOrigin.x, dy: now.minY - displayOrigin.y)
+        }
+        return item
+    }
 }
 
 struct WorkOutcome: Equatable {
@@ -357,11 +370,11 @@ enum WorkApply {
                 guard SplitLayout.classify(target: rect, actual: before) != .ok else {
                     skipped.append(.alreadyPlaced(app: app, title: title)); continue
                 }
-                guard let after = mover.move(id: id, to: rect) else { skipped.append(.notMovable(app: app, title: title)); continue }
+                guard let after = mover.move(id: id, to: rect), after != before else { skipped.append(.notMovable(app: app, title: title)); continue }
                 let kind = SplitLayout.classify(target: rect, actual: after)
-                if after != before { undo.append(WorkUndoItem(id: id, frame: before, app: app, title: title)) }
+                undo.append(WorkUndoItem(id: id, frame: before, app: app, title: title))
                 if kind == .notMovable {
-                    skipped.append(after == before ? .notMovable(app: app, title: title) : .partiallyMoved(app: app, title: title))
+                    skipped.append(.partiallyMoved(app: app, title: title))
                     continue
                 }
                 moved.append(WorkMoved(id: id, app: app, title: title, from: before, to: after, limited: kind == .sizeLimited))
@@ -370,7 +383,8 @@ enum WorkApply {
         return WorkOutcome(moved: moved, skipped: skipped, undo: undo)
     }
 
-    static func undo(_ items: [WorkUndoItem], mover: WorkWindowMoving) -> (restored: [String], skipped: [WorkSkip]) {
+    static func undo(_ items: [WorkUndoItem], mover: WorkWindowMoving) -> (restored: [String], skipped: [WorkSkip], completed: Set<UInt32>) {
+        var completed = Set<UInt32>()
         var restored: [String] = []
         var skipped: [WorkSkip] = []
         for item in items {
@@ -379,9 +393,10 @@ enum WorkApply {
             if SplitLayout.classify(target: item.frame, actual: after) != .ok {
                 skipped.append(.undoIncomplete(app: item.app, title: item.title)); continue
             }
+            completed.insert(item.id)
             restored.append(item.title.isEmpty ? item.app : "\(item.app) · \(item.title)")
         }
-        return (restored, skipped)
+        return (restored, skipped, completed)
     }
 
     static func undoSummary(restored: [String], skipped: [WorkSkip], en: Bool) -> String {
@@ -419,10 +434,30 @@ final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRa
     static let shared = SystemWorkWindows()
     private var ax: [UInt32: AXUIElement] = [:]
 
-    func liveWindows() -> [LiveWindow] {
+    // A CG snapshot is sufficient for occupancy. Background updates must not
+    // query AX window attributes or replace handles held by an active plan.
+    func visibleWindows() -> [LiveWindow] { list(resolve: false) }
+    func liveWindows() -> [LiveWindow] { list(resolve: true) }
+
+    // Preserve a verified window identity before same-app windows share
+    // identical bounds. Ambiguous matches are never resolved by list order.
+    func remember(_ element: AXUIElement, before frame: CGRect) {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success else { return }
+        let hits = visibleWindows().filter {
+            $0.pid == pid && SplitLayout.classify(target: frame, actual: $0.frame) == .ok
+        }
+        if hits.count == 1 { ax[hits[0].id] = element }
+    }
+
+    func windows(for pids: Set<pid_t>) -> [LiveWindow] {
+        list(resolve: true, only: pids)
+    }
+
+    private func list(resolve: Bool, only pids: Set<pid_t>? = nil) -> [LiveWindow] {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let apps = Dictionary(NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
-        let trusted = AXIsProcessTrusted()
+        let trusted = resolve && AXIsProcessTrusted()
         var axByPID: [pid_t: [AXUIElement]] = [:]
         var out: [LiveWindow] = []
         var handles: [UInt32: AXUIElement] = [:]
@@ -430,18 +465,23 @@ final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRa
             guard (raw[kCGWindowLayer as String] as? Int) == 0 else { continue }
             guard let pidNum = raw[kCGWindowOwnerPID as String] as? NSNumber ?? (raw[kCGWindowOwnerPID as String] as? Int).map({ NSNumber(value: $0) }) else { continue }
             let pid = pid_t(pidNum.int32Value)
-            guard pid > 0, pid != getpid() else { continue }
+            guard pid > 0, pid != getpid(), pids?.contains(pid) != false else { continue }
             guard let bounds = raw[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   frame.width > 40, frame.height > 40 else { continue }
             guard let idNum = raw[kCGWindowNumber as String] as? NSNumber ?? (raw[kCGWindowNumber as String] as? Int).map({ NSNumber(value: $0) }) else { continue }
             let id = idNum.uint32Value
             let app = apps[pid]
-            if let app, app.activationPolicy != .regular { continue }
+            guard app?.activationPolicy == .regular else { continue }
             var title = raw[kCGWindowName as String] as? String ?? ""
             if trusted {
                 let elements = axByPID[pid] ?? Self.standardWindows(pid)
                 axByPID[pid] = elements
-                if let match = Self.match(elements, title: title, frame: frame) {
+                let prior = ax[id].flatMap { known in
+                    elements.first { candidate in
+                        CFEqual(candidate, known) && SplitLayout.classify(target: frame, actual: Self.axFrame(candidate)) == .ok
+                    }
+                }
+                if let match = prior ?? Self.match(elements, title: title, frame: frame) {
                     handles[id] = match
                     if title.isEmpty { title = Self.axTitle(match) }
                 }
@@ -449,11 +489,14 @@ final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRa
             let name = app?.localizedName ?? (raw[kCGWindowOwnerName as String] as? String ?? "")
             let key = LiveWindow.key(bundleID: app?.bundleIdentifier ?? "", appName: name)
             guard !key.isEmpty else { continue }
-            let display = SplitController.shared.display(for: frame)?.uuid ?? ""
+            let display = resolve ? (SplitController.shared.display(for: frame)?.uuid ?? "") : ""
             out.append(LiveWindow(id: id, pid: pid, appKey: key, appName: name.isEmpty ? key : name, title: title, frame: frame,
-                                  displayUUID: display, canMove: handles[id] != nil))
+                                  displayUUID: display, canMove: !resolve || handles[id] != nil))
         }
-        ax = handles
+        if resolve {
+            if pids != nil { ax.merge(handles) { _, new in new } }
+            else { ax = handles }
+        }
         return out
     }
 

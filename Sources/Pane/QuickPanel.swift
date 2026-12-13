@@ -120,8 +120,9 @@ struct QuickPanelView: View {
                 }.labelsHidden().disabled(session.displays.isEmpty)
             }
             if let layout = session.layout {
-                QuickLayoutPreview(layout: layout, selection: session.selection)
+                QuickLayoutPreview(layout: layout, selection: session.selection, choose: session.chooseZone)
                     .frame(height: 100)
+                    .accessibilityElement(children: .contain)
                     .accessibilityLabel("落点预览：\(session.chosenName ?? "没有分区")")
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -180,6 +181,7 @@ struct QuickPanelView: View {
 private struct QuickLayoutPreview: View {
     let layout: PlacementLayout
     let selection: Int
+    let choose: (Int) -> Void
     var body: some View {
         GeometryReader { geometry in
             let source = layout.display.visible
@@ -191,17 +193,22 @@ private struct QuickLayoutPreview: View {
                 ForEach(layout.zones.indices, id: \.self) { index in
                     let zone = layout.zones[index]
                     let isSelected = index == selection
-                    RoundedRectangle(cornerRadius: 4).fill(isSelected ? Palette.accent.opacity(0.26) : Color.secondary.opacity(0.12))
+                    Button { choose(index) } label: {
+                        RoundedRectangle(cornerRadius: 4).fill(isSelected ? Palette.accent.opacity(0.26) : Color.secondary.opacity(0.12))
                         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(isSelected ? Palette.accent : Palette.border, lineWidth: isSelected ? 1.5 : 1))
                         .overlay {
                             Text("\(index + 1)").font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(isSelected ? Palette.accent : .secondary)
                         }
                         .frame(width: max(0, zone.width * scale - 2), height: max(0, zone.height * scale - 2))
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel("预览\(layout.names[index])").accessibilityIdentifier("quick.map.\(index)")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .help("选择\(layout.names[index])，按回车放置")
                         .position(x: offsetX + (zone.midX - source.minX) * scale,
                                   y: offsetY + (source.maxY - zone.midY) * scale)
                 }
             }
-        }.accessibilityElement(children: .ignore)
+        }
     }
 }

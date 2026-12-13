@@ -8,6 +8,18 @@ struct ScreenCanvas: View {
     private var columns: [Int] { draftColumns ?? model.editingLayout.columns }
     private var rows: [[Int]] { draftRows ?? model.editingLayout.rows }
 
+    private func zoneDetail(_ index: Int) -> String {
+        guard let display = model.display else { return "" }
+        let rects = draftColumns == nil && draftRows == nil && !model.hasDraft
+            ? model.prefs.zones(display.uuid, in: display.visible) ?? []
+            : SplitLayout.rects(weights: columns.map(CGFloat.init), rowPercents: rows, in: display.visible, gap: CGFloat(model.editingLayout.gap))
+        guard let rect = rects[safe: index],
+              let address = AppZonePlanner.address(index: index, columns: columns.count, rows: rows) else { return "" }
+        let split = rows[safe: address.column] ?? []
+        let height = split.isEmpty ? 100 : split[address.half == .top ? 0 : 1]
+        return "\(columns[address.column])% × \(height)%\n\(Int(rect.width.rounded())) × \(Int(rect.height.rounded())) pt"
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let bounds = CGRect(origin: .zero, size: geometry.size)
@@ -19,10 +31,18 @@ struct ScreenCanvas: View {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 13).fill(Palette.canvas)
                 ForEach(zones.indices, id: \.self) { i in
-                    Button { model.selectedZone = i } label: {
+                    Button {
+                        model.selectedZone = i
+                        if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount == 2,
+                           model.canPlace { model.place(i) }
+                    } label: {
                         VStack(spacing: 5) {
                             Text(String(format: "%02d", i + 1)).font(.system(size: 24, weight: .light, design: .monospaced))
                             Text(previewNames[safe: i] ?? "分区").font(.system(size: 13, weight: .medium)).lineLimit(2)
+                            if zones[i].height > 115 && zones[i].width > 96 {
+                                Text(zoneDetail(i)).font(.system(size: 12)).monospacedDigit().multilineTextAlignment(.center)
+                                    .foregroundStyle(Color.primary.opacity(0.75)).lineLimit(2).minimumScaleFactor(0.86)
+                            }
                         }.foregroundStyle(model.selectedZone == i ? Palette.accent : .secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(model.selectedZone == i ? Palette.accent.opacity(0.11) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
@@ -30,6 +50,7 @@ struct ScreenCanvas: View {
                     }.buttonStyle(.plain)
                         .frame(width: max(0, zones[i].width), height: max(0, zones[i].height)).position(x: zones[i].midX, y: zones[i].midY)
                         .accessibilityLabel("选择\(previewNames[safe: i] ?? "分区")")
+                        .help(zoneDetail(i)).accessibilityValue(zoneDetail(i))
                         .accessibilityAddTraits(model.selectedZone == i ? .isSelected : [])
                         .accessibilityIdentifier("zone.\(i)")
                 }
@@ -108,6 +129,7 @@ struct ColumnInspector: View {
     @State private var topInput = ""
     @State private var error = ""
     @FocusState private var editing: Bool
+    @FocusState private var editingTop: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(SplitNames.columnWord(column, of: model.editingLayout.columns.count)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
@@ -117,7 +139,7 @@ struct ColumnInspector: View {
                     .frame(width: 44).onSubmit(commit).accessibilityLabel("第 \(column + 1) 栏宽度百分比")
                     .onChange(of: editing) { focused in
                         if focused { input = String(model.editingLayout.columns[safe: column] ?? 0) }
-                        else if !input.isEmpty { commit() }
+                        else { commit() }
                     }
                 Text("%").font(.system(size: 12)).foregroundStyle(.secondary)
             }.padding(8).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
@@ -126,7 +148,8 @@ struct ColumnInspector: View {
             if model.editingLayout.rows[safe: column]?.count == 2 {
                 HStack(spacing: 4) {
                     Text("上方").font(.system(size: 12)).foregroundStyle(.secondary)
-                    TextField("50", text: $topInput).frame(width: 35).textFieldStyle(.roundedBorder).onSubmit(commitTop)
+                    TextField("50", text: $topInput).frame(width: 35).textFieldStyle(.roundedBorder).focused($editingTop).onSubmit(commitTop)
+                        .onChange(of: editingTop) { focused in if !focused { commitTop() } }
                         .accessibilityLabel("第 \(column + 1) 栏上方高度百分比")
                     Text("%").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -145,6 +168,7 @@ struct ColumnInspector: View {
         }
     }
     private func commitTop() {
+        guard displayID == model.displayID, model.editingLayout.rows[safe: column]?.count == 2 else { return }
         switch SplitRows.parse(topInput) {
         case .ok(let values): error = ""; model.updateRows(values, column: column, on: displayID)
         case .rejected(let message): error = message

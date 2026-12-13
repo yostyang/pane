@@ -208,7 +208,7 @@ struct RulesView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("熟悉的应用，熟悉的位置。").font(.system(size: 23, weight: .semibold))
-                        Text("给具体窗口分配区域。同一区可以叠放多个窗口，在下方切换。").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text("指定到同一区时，勾选「允许同区叠放」。也可直接把多个窗口拖进同一区。").font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("刷新窗口") { model.refreshWindows() }
@@ -235,7 +235,27 @@ struct RulesView: View {
                         }.disabled(selected == 0 || !model.trusted)
                     }
                 }.padding(18).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-                if model.rules.isEmpty { EmptyState(symbol: "square.stack.3d.up", title: "让窗口记住位置", detail: "选择一个已打开的窗口，再指定它应该去的区域。") }
+                HStack {
+                    Toggle("叠放切换条", isOn: Binding(get: { model.stackRailEnabled }, set: model.setStackRail))
+                        .toggleStyle(.switch).controlSize(.small)
+                    Text(model.stackHint).font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                ForEach(model.stacks) { stack in
+                    HStack(spacing: 10) {
+                        Image(systemName: "square.stack.3d.up").foregroundStyle(Palette.accent)
+                        Text(model.displays.first { $0.uuid == stack.displayUUID }?.name ?? "显示器")
+                        Text(stack.zoneName + " · \(stack.tabs.count) 个窗口").foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                ForEach(stack.tabs) { tab in
+                                    StackIconButton(tab: tab, stack: stack) { model.selectStackWindow?($0, stack) }
+                                }
+                            }
+                        }
+                        Button("显示切换条") { model.showStack?(stack) }.accessibilityIdentifier("stack.show.\(stack.id)")
+                    }
+                }
+                if model.rules.isEmpty && model.stacks.isEmpty { EmptyState(symbol: "square.stack.3d.up", title: "让窗口记住位置", detail: "选择一个已打开的窗口，再指定它应该去的区域。") }
                 ForEach(model.rules) { rule in
                     HStack(spacing: 12) {
                         Image(systemName: rule.joinsStack ? "square.stack" : "macwindow").foregroundStyle(Palette.accent).frame(width: 22)
@@ -244,9 +264,21 @@ struct RulesView: View {
                             Text(ruleDescription(rule)).font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if let live = WindowRoleMatch.pick(rule.role, appKey: rule.appKey, live: model.live, used: []) {
+                        let candidates = WindowRoleMatch.candidates(rule.role, appKey: rule.appKey, live: model.live)
+                        let match = WindowRoleMatch.pick(rule.role, appKey: rule.appKey, live: model.live, used: [], selection: model.ruleSelections[rule.id])
+                        if !candidates.isEmpty && (candidates.count > 1 || match == nil) {
+                            Menu(match == nil ? "选择窗口" : "重新选择") {
+                                ForEach(candidates) { item in
+                                    let screen = model.displays.first { $0.uuid == item.displayUUID }?.name ?? "屏幕"
+                                    Button("\(item.title.isEmpty ? item.appName : item.title) · \(screen) · \(Int(item.frame.minX)), \(Int(item.frame.minY)) · #\(item.id)") {
+                                        model.selectWindow(item, for: rule)
+                                    }
+                                }
+                            }.fixedSize()
+                        }
+                        if let live = match {
                             Button("切到前面") { model.bringForward(live) }
-                        } else { Text("窗口未取得").font(.system(size: 12)).foregroundStyle(.secondary) }
+                        } else if candidates.isEmpty { Text("窗口未取得").font(.system(size: 12)).foregroundStyle(.secondary) }
                         Button { model.removeRule(rule) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("移除指定")
                     }.padding(.vertical, 10)
                     Divider()

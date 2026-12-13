@@ -1,5 +1,5 @@
 // Extracted from yostyang/mac-optimizer @ a4e7fbb (2.19.4). See docs/EXTRACTION.md.
-// 2.19：同一个区可以叠放多个窗口，底部标签只负责把其中一个切到前面。
+// 2.19：同一个区可以叠放多个窗口，从应用分区列表把其中一个切到前面。
 // 分区矩形仍来自现有布局（带鱼屏默认 1:2:1，即 25/50/25；右栏上下拆分不变）。
 // 叠放不启动应用，也不退出任何应用。
 import CoreGraphics
@@ -18,7 +18,7 @@ enum WindowRole: Equatable, Codable {
         switch self {
         case .front: return "front"
         case .ordinal(let n): return "n\(max(0, n))"
-        case .title(let t): return "t" + t.replacingOccurrences(of: "#", with: "")
+        case .title(let t): return "t" + t
         }
     }
 
@@ -58,18 +58,27 @@ enum WindowRole: Equatable, Codable {
 
 /// 把一个应用的某扇窗口认出来。认不到就返回 nil，调用方跳过，不新建窗口。
 enum WindowRoleMatch {
-    static func pick(_ role: WindowRole, appKey: String, live: [LiveWindow], used: Set<UInt32>) -> LiveWindow? {
-        // 保持系统列出的顺序：最前面的窗口仍是列表里的第一扇，和 2.18 一样。
-        let mine = live.filter { $0.appKey == appKey }
+    static func candidates(_ role: WindowRole, appKey: String, live: [LiveWindow]) -> [LiveWindow] {
+        let windows = live.filter { $0.appKey == appKey }
         switch role {
-        case .front:
-            return mine.first { !used.contains($0.id) }
-        case .ordinal(let n):
-            guard mine.indices.contains(n), !used.contains(mine[n].id) else { return nil }
-            return mine[n]
-        case .title(let title):
-            return mine.first { $0.title == title && !used.contains($0.id) }
+        case .front: return Array(windows.prefix(1))
+        case .ordinal: return windows
+        case .title(let title): return windows.filter { $0.title == title }
         }
+    }
+
+    static func pick(_ role: WindowRole, appKey: String, live: [LiveWindow], used: Set<UInt32>,
+                     selection: LiveWindow? = nil) -> LiveWindow? {
+        let matches = candidates(role, appKey: appKey, live: live)
+        if let selection {
+            return matches.first {
+                $0.id == selection.id && $0.pid == selection.pid && $0.title == selection.title && !used.contains($0.id)
+            }
+        }
+        // Old ordinal rules cannot identify a window once the front-to-back order changes.
+        if case .ordinal(let n) = role, n != 0 { return nil }
+        guard matches.count == 1, let only = matches.first, !used.contains(only.id) else { return nil }
+        return only
     }
 }
 
@@ -98,6 +107,7 @@ struct ZoneTab: Equatable, Identifiable {
     var app: String
     var title: String
     var role: WindowRole
+    var pid: pid_t = 0
     var id: UInt32 { windowID }
 
     func label(en: Bool) -> String {
@@ -150,34 +160,13 @@ enum ZoneStackBuilder {
             let group = items.filter { $0.displayUUID + "#" + String($0.zoneIndex) == key }.sorted { $0.slot < $1.slot }
             guard group.count >= 2, let first = group.first else { continue }
             let tabs: [ZoneTab] = group.map { item in
-                let title = live.first { $0.id == item.windowID }?.title ?? ""
-                return ZoneTab(windowID: item.windowID, appKey: item.appKey, app: item.app, title: title, role: item.role)
+                let window = live.first { $0.id == item.windowID }
+                return ZoneTab(windowID: item.windowID, appKey: item.appKey, app: item.app, title: window?.title ?? "", role: item.role, pid: window?.pid ?? 0)
             }
             guard let selected = tabs.first?.windowID else { continue }
             out.append(ZoneStack(displayUUID: first.displayUUID, zoneIndex: first.zoneIndex, zoneName: first.zone, rect: first.rect, tabs: tabs, selectedID: selected))
         }
         return out
-    }
-}
-
-enum ZoneTabLayout {
-    static let height: CGFloat = 32
-    /// 标签条贴在区的底边内侧。坐标与分区矩形相同（AX：y 向下）。
-    static func bar(in zone: CGRect) -> CGRect {
-        let inset: CGFloat = 8
-        let width = max(0, zone.width - inset * 2)
-        return CGRect(x: zone.minX + inset, y: zone.maxY - height - 6, width: width, height: height)
-    }
-    static func staysInside(_ zone: CGRect) -> Bool {
-        let b = bar(in: zone)
-        return b.width > 1 && b.minX >= zone.minX && b.maxX <= zone.maxX + 0.5 && b.minY >= zone.minY && b.maxY <= zone.maxY + 0.5
-    }
-}
-
-/// 切换标签只指出要提到前面的那扇窗口。不产生启动或退出。
-enum ZoneTabSwitch {
-    static func windowToRaise(_ windowID: UInt32, in stack: ZoneStack) -> UInt32? {
-        stack.tabs.contains { $0.windowID == windowID } ? windowID : nil
     }
 }
 

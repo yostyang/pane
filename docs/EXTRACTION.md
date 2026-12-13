@@ -57,6 +57,10 @@
 - 工作模式和应用规则在确认时重新生成计划；变化后要求重新核对，不执行旧预览。
 - 非 Shift 拖动不做窗口辅助功能查询。
 
+## 0.5.0 叠放切换条
+
+对照 [Mac一键优化的 Split 目录](https://github.com/yostyang/mac-optimizer/tree/main/Sources/MacOptimizer/Split) 中的 `ZoneOccupancy.swift`、`ZoneRail.swift`、`ZoneTabBar.swift`。分寸分别在 `StackGeometry.swift`、`StackMonitor.swift`、`StackPanel.swift` 实现分区匹配、事件监听和非激活浮窗。复用现有的窗口身份校验及激活流程，沿用分寸自己的设置域。开关 `split.stackRail` 不从原应用导入。
+
 ## 验证边界
 
 单元测试使用假窗口驱动与隔离设置域，不移动用户窗口。截图检查与本机启动只能验证界面与进程，不能替代真实辅助功能授权和跨应用拖放。具体结果记录在 `VALIDATION.md`；未完成的检查保留为未验收。

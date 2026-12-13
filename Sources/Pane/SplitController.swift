@@ -37,6 +37,8 @@ final class SplitController: ObservableObject {
     private var undoTarget: SplitTarget?
     private var undoWindow: AnyObject?
     private var undoDisplayID: String?
+    private var undoOrigin: CGPoint?
+    private(set) var lastMoveVersion = -1
     var didMove: (() -> Void)?
     private(set) var operationVersion = 0
 
@@ -100,7 +102,11 @@ final class SplitController: ObservableObject {
             return result("「\(target.name)」的目标窗口已关闭或不可移动。")
         }
         let rect = SplitLayout.toAX(layout.zones[index], primaryHeight: layout.primaryHeight)
+        if SplitLayout.classify(target: rect, actual: current) == .ok {
+            return result("\(target.name) 已在\(layout.names[index])", reachedZone: true)
+        }
         let actual = driver.setFocused(rect)
+        if actual == current { return result("「\(target.name)」的位置和大小没有变化。") }
         if let actual, actual != current {
             rememberUndo(frame: current, target: target, window: capture.window)
         }
@@ -120,7 +126,10 @@ final class SplitController: ObservableObject {
     func rememberUndo(frame: CGRect, target: SplitTarget, window: AnyObject?) {
         operationVersion += 1
         undo = frame; undoTarget = target; undoWindow = window; canUndo = true
-        undoDisplayID = display(for: frame)?.uuid
+        lastMoveVersion = operationVersion
+        let origin = display(for: frame)
+        undoDisplayID = origin?.uuid
+        undoOrigin = origin.map { WorkPlanner.axVisible($0, primaryHeight: screens.primaryHeight).origin }
         didMove?()
     }
 
@@ -133,10 +142,14 @@ final class SplitController: ObservableObject {
         if let undoDisplayID, !screens.displays.contains(where: { $0.uuid == undoDisplayID }) {
             return report("原位置所在的屏幕已断开。重新连接后可撤销。")
         }
-        guard let original = undo, let target = undoTarget, let window = undoWindow,
+        guard var original = undo, let target = undoTarget, let window = undoWindow,
               driver.arm(window) != nil else {
             clearUndo()
             return report("原来的窗口已关闭，无法撤销。")
+        }
+        if let undoOrigin, let screen = screens.displays.first(where: { $0.uuid == undoDisplayID }) {
+            let now = WorkPlanner.axVisible(screen, primaryHeight: screens.primaryHeight)
+            original = original.offsetBy(dx: now.minX - undoOrigin.x, dy: now.minY - undoOrigin.y)
         }
         guard let actual = driver.setFocused(original),
               SplitLayout.classify(target: original, actual: actual) == .ok else {
@@ -159,16 +172,26 @@ enum SplitHUD {
     static var notify: ((String) -> Void)?
     private static var panel: NSPanel?
     private static var pending: DispatchWorkItem?
-    static func show(_ text: String) {
+    static var undoAction: (() -> Void)?
+    static func show(_ text: String, undoable: Bool = false) {
         SplitController.shared.report(text); notify?(text)
         pending?.cancel()
         let frame = NSScreen.main?.visibleFrame ?? .zero
-        let host = NSHostingView(rootView: Text(text).font(.system(size: 13, weight: .medium))
+        let version = SplitController.shared.operationVersion
+        let host = NSHostingView(rootView: HStack(spacing: 12) {
+            Text(text).font(.system(size: 13, weight: .medium))
+            if undoable {
+                Button("撤销") {
+                    guard SplitController.shared.operationVersion == version else { panel?.orderOut(nil); return }
+                    undoAction?()
+                }.controlSize(.small)
+            }
+        }
             .padding(.horizontal, 18).padding(.vertical, 12).background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 12)))
         let size = host.fittingSize
         let p = panel ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.isOpaque = false; p.backgroundColor = .clear; p.level = .floating; p.ignoresMouseEvents = true
+        p.isOpaque = false; p.backgroundColor = .clear; p.level = .floating; p.ignoresMouseEvents = !undoable
         p.collectionBehavior = [.canJoinAllSpaces, .transient]; p.contentView = host
         p.setFrame(CGRect(x: frame.midX - size.width / 2, y: frame.minY + 50, width: size.width, height: size.height), display: true)
         p.orderFrontRegardless(); panel = p

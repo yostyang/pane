@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="分寸是原生 macOS 分屏工具。为每块显示器编辑布局，用键盘或拖放摆好窗口，保存并恢复常用工作模式。">
+  <meta name="description" content="分寸 0.5.0 是原生 macOS 分屏工具。按住 Shift 拖放窗口，在同一个分区叠放多个窗口，移到左缘就能切换。">
   <meta name="theme-color" content="#091310">
   <meta property="og:title" content="分寸 Pane · macOS 分屏工具">
-  <meta property="og:description" content="按屏幕编辑分区，用快捷键摆好窗口，保存常用工作模式。">
-  <meta property="og:image" content="https://yostyang.github.io/pane/screenshots/layout-reference-dark.png">
+  <meta property="og:description" content="分寸 0.5.0 新增叠放切换条。多个窗口共用一个分区，点击图标就能切换。">
+  <meta property="og:image" content="https://yostyang.github.io/pane/screenshots/layout-reference-dark.png?v=050">
   <title>分寸 Pane · macOS 分屏工具</title>
   <link rel="canonical" href="https://yostyang.github.io/pane/">
   <link rel="alternate" hreflang="zh-CN" href="https://yostyang.github.io/pane/">
   <link rel="alternate" hreflang="en" href="https://yostyang.github.io/pane/en/">
   <link rel="alternate" hreflang="x-default" href="https://yostyang.github.io/pane/">
   <link rel="icon" type="image/svg+xml" href="pane.svg">
-  <link rel="stylesheet" href="site.css">
-  <script src="gallery.js" defer></script>
+  <link rel="stylesheet" href="site.css?v=050">
+  <script src="gallery.js?v=050" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">跳到正文</a>
@@ -38,20 +38,64 @@
   <main id="main">
     <section class="hero" aria-labelledby="headline">
       <div class="wrap hero-inner">
-        <a class="version" href="https://github.com/yostyang/pane/releases/tag/v0.3.0"><span class="dot" aria-hidden="true"></span>分寸 0.3.0 预览版</a>
+        <a class="version" href="https://github.com/yostyang/pane/releases/tag/v0.5.0"><span class="dot" aria-hidden="true"></span>分寸 0.5.0 预览版</a>
         <h1 id="headline">给每扇窗口<br><span class="gradient">留个位置</span></h1>
-        <p class="intro">给每块屏幕画出分区，用快捷键或拖放摆好窗口。把常用的位置保存成工作模式，下次继续用。</p>
+        <p class="intro">按住 Shift 拖放，窗口自动适应分区。<br>多个窗口叠放时，从分区左缘切换。</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.3.0/Pane-0.3.0.zip">
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.5.0/Pane-0.5.0.zip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
-            下载 macOS 版 0.3.0
+            下载 macOS 版 0.5.0
           </a>
           <a class="button secondary" href="#video">观看宣传片</a>
         </div>
         <p class="meta">macOS 13 及以上 <span aria-hidden="true">·</span> Apple 芯片与 Intel</p>
-        <figure class="hero-shot">
-          <img src="screenshots/layout-reference-dark.png" width="1080" height="760" fetchpriority="high" alt="分寸深色界面。左侧的主分区占三分之二，右侧分为上下两区。">
-          <figcaption>主窗口放左边，右侧上下各留一格。</figcaption>
+        <figure class="hero-shot" id="stack">
+          <div class="desktop">
+            <div class="demo-zone">
+              <div class="demo-rail" role="group" aria-label="切换左侧分区的窗口" hidden>
+                <button type="button" aria-pressed="true" aria-controls="photo" aria-label="预览图片">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#6ba3fb"/><circle cx="21" cy="10" r="4" fill="#fff4c2"/><path d="M3 24 12 12 18 20 22 16 29 24Z" fill="#fff"/></svg>
+                </button>
+                <button type="button" aria-pressed="false" aria-controls="draft" aria-label="打开文稿">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#ff995a"/><path d="M8 6H20L24 10V26H8Z" fill="white"/><path d="M11 13H21M11 17H21M11 21H18" stroke="#e07843" stroke-width="2"/></svg>
+                </button>
+              </div>
+              <div aria-live="polite">
+                <div id="photo">
+                  <div class="demo-bar">海岸线.jpg</div>
+                  <svg class="coast" viewBox="0 0 620 350" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#669dbc"/><stop offset=".56" stop-color="#fbe1bc"/><stop offset="1" stop-color="#82c6ca"/></linearGradient>
+                      <linearGradient id="sea" x2=".1" y2="1"><stop stop-color="#92c6bd"/><stop offset="1" stop-color="#2b8595"/></linearGradient>
+                    </defs>
+                    <path fill="url(#sky)" d="M0 0H620V350H0Z"/>
+                    <circle fill="#fff3cc" cx="408" cy="130" r="47"/>
+                    <path fill="#869ea4" d="M0 82 116 121 166 152 217 145 287 174 326 177 386 199 441 180 521 171 620 109V244H0Z"/>
+                    <path fill="#447575" d="M0 91 110 148 173 162 201 184 260 191 304 219 620 240V300H0Z"/>
+                    <path fill="url(#sea)" d="M0 204H620V350H0Z"/>
+                    <path stroke="#ffe7af" stroke-width="3" stroke-linecap="round" d="M378 207h78m-63 6h41m-68 7h57m-30 8h33m-16 10h37m-60 13h25m-15 19h34"/>
+                    <path fill="#265a59" d="M0 144 92 194 164 206 225 229 279 237 307 249 212 245 171 258 0 266ZM620 153 560 173 526 203 485 216 620 223Z"/>
+                    <path fill="#133e42" d="M0 200 55 232 133 249 195 293 276 315 312 350H0ZM620 229 567 266 483 291 437 337 374 350H620Z"/>
+                    <path d="M329 249v-31l-17 31Zm3 0v-23l11 23Zm-23 3h38l-6 6h-26Z" fill="#fff6de"/>
+                  </svg>
+                </div>
+                <div id="draft" hidden>
+                  <div class="demo-bar">旅行手记.md</div>
+                  <div class="demo-paper"><strong>海边的早晨</strong>
+                    <p>天刚亮，第一艘帆船从海湾驶了出去。</p>
+                    <p>我们沿着小径往上走，回头时，海面只剩一个白点。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="demo-side">
+              <div class="demo-bar">备忘录</div>
+              <div class="demo-paper"><strong>本周投稿</strong>
+                <ul><li>整理照片</li><li>选封面</li><li>校对文稿</li></ul>
+              </div>
+            </div>
+          </div>
+          <figcaption>叠放演示 · 点击左侧图标，在照片和文稿间切换。</figcaption>
         </figure>
       </div>
     </section>
@@ -59,16 +103,16 @@
     <section id="video" class="section wrap" aria-labelledby="video-title">
       <div class="section-head">
         <h2 id="video-title">40 秒看懂分寸</h2>
-        <p>从划分屏幕到恢复常用窗口位置，看看分寸怎么用。</p>
+        <p>了解布局、窗口归位和工作模式。影片中的早期界面与当前版本略有不同。</p>
       </div>
       <figure class="film">
         <video controls playsinline preload="none" width="1920" height="1080"
           poster="media/pane-promo-poster.jpg" aria-label="分寸 40 秒宣传片">
-          <source src="media/pane-promo.mp4" type="video/mp4">
-          <track kind="subtitles" src="media/pane-promo-en.vtt" srclang="en" label="English">
-          <p>当前浏览器无法播放视频。<a href="media/pane-promo.mp4">打开 MP4</a>。</p>
+          <source src="media/pane-promo.mp4?v=050" type="video/mp4">
+          <track kind="subtitles" src="media/pane-promo-en.vtt?v=050" srclang="en" label="English">
+          <p>当前浏览器无法播放视频。<a href="media/pane-promo.mp4?v=050">打开 MP4</a>。</p>
         </video>
-        <figcaption>实机截图与操作示意 <span aria-hidden="true">·</span> <a href="media/pane-promo.mp4">打开 MP4</a> <span aria-hidden="true">·</span> <a href="en/#video" hreflang="en" lang="en">English edition</a></figcaption>
+        <figcaption>实机截图与操作示意 <span aria-hidden="true">·</span> <a href="media/pane-promo.mp4?v=050">打开 MP4</a> <span aria-hidden="true">·</span> <a href="en/#video" hreflang="en" lang="en">English edition</a></figcaption>
       </figure>
     </section>
 
@@ -80,6 +124,14 @@
       </div>
       <div class="features">
         <article class="card featured">
+          <h3>从分区左缘切换窗口</h3>
+          <p>在「分区」开启「叠放切换条」。同一区放入两扇窗口后，移到左缘就会出现图标。点击切换，移开后自动收起。同一应用的窗口用数字区分。</p>
+        </article>
+        <article class="card">
+          <h3>按住 Shift 拖入分区</h3>
+          <p>开启「⇧ 拖动分屏」，按住 Shift 拖动标题栏。看到分区高亮后先松鼠标，再松 Shift。窗口会按已保存的布局调整位置和大小。</p>
+        </article>
+        <article class="card">
           <div class="diagram" aria-hidden="true"><span></span><span></span><span></span></div>
           <h3>比例自己定</h3>
           <p>每块屏幕独立保留布局草稿。拖动分隔线或输入比例，再保存布局。编辑和保存时，窗口保持原位。</p>
@@ -95,7 +147,7 @@
         </article>
         <article class="card">
           <h3>给常用应用指定分区</h3>
-          <p>可指定具体窗口。同一区叠放多个窗口时，可以从列表切换。旧布局也能从 Mac 一键优化导入。</p>
+          <p>指定具体窗口、显示器和分区，预览后再归位。想让多个窗口共用一个分区，勾选「允许同区叠放」。</p>
         </article>
       </div>
     </section>
@@ -104,6 +156,7 @@
       <div class="section-head">
         <p class="eyebrow">实机截图</p>
         <h2 id="gallery-title">看看分寸怎么用</h2>
+        <p>以下是 0.5.0 在授权辅助功能前的界面，可切换页面和深浅外观。</p>
       </div>
       <div class="gallery">
         <div class="gallery-controls" hidden>
@@ -118,8 +171,8 @@
           </div>
         </div>
         <figure>
-          <a id="shot-link" href="screenshots/layout-reference-dark.png" aria-label="查看原尺寸截图">
-            <img id="shot" src="screenshots/layout-reference-dark.png" width="1080" height="760" alt="分区画布可按屏幕调整布局，并单独保存或放弃草稿。" loading="lazy">
+          <a id="shot-link" href="screenshots/layout-reference-dark.png?v=050" aria-label="查看原尺寸截图">
+            <img id="shot" src="screenshots/layout-reference-dark.png?v=050" width="1080" height="760" alt="分区画布可按屏幕调整布局，并单独保存或放弃草稿。" loading="lazy">
           </a>
           <figcaption id="shot-caption" aria-live="polite">分区画布可按屏幕调整布局，并单独保存或放弃草稿。</figcaption>
         </figure>
@@ -136,11 +189,11 @@
             <li>点击「开启辅助功能」，在系统设置中允许「分寸」。</li>
             <li>选择布局和当前窗口，指定区域后执行放置。</li>
           </ol>
-          <p class="notice">0.3.0 是预览版，尚未经 Apple 公证。全局快捷键、真实窗口归位和批量恢复仍待实测。<a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md#030">查看验证记录</a></p>
+          <p class="notice">0.5.0 预览版使用临时签名，尚未经 Apple 公证。升级后若仍显示未授权，请在「辅助功能」中移除旧条目，重新添加当前的「分寸.app」。<a href="https://github.com/yostyang/pane/blob/main/docs/VALIDATION.md#050">查看验证记录</a></p>
         </div>
         <div class="install-action">
-          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.3.0/Pane-0.3.0.zip">下载 0.3.0 预览版</a>
-          <a class="release-link" href="https://github.com/yostyang/pane/releases/tag/v0.3.0">版本说明与 SHA-256</a>
+          <a class="button primary" href="https://github.com/yostyang/pane/releases/download/v0.5.0/Pane-0.5.0.zip">下载 0.5.0 预览版</a>
+          <a class="release-link" href="https://github.com/yostyang/pane/releases/tag/v0.5.0">版本说明与 SHA-256</a>
         </div>
       </div>
     </section>

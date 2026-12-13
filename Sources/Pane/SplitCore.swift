@@ -167,6 +167,9 @@ final class AXWindowDriver: SplitWindowDriver {
     func setFocused(_ r: CGRect) -> CGRect? {
         guard let w = lastWin else { return nil }
         lastWin = nil
+        if let frame = WindowSafety.frame(of: w) {
+            SystemWorkWindows.shared.remember(w, before: frame)
+        }
         return WindowSafety.place(r, on: w)
     }
 }
